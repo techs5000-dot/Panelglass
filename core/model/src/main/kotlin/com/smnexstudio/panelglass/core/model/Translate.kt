@@ -1,6 +1,7 @@
 package com.smnexstudio.panelglass.core.model
 
 import kotlinx.serialization.Serializable
+import java.security.MessageDigest
 
 @Serializable
 data class ContextPair(val source: String, val translation: String)
@@ -10,6 +11,10 @@ data class TranslateConfig(
     val src: Lang,
     val tgt: Lang,
     val engineId: EngineId,
+    /** The selected model within [engineId], when the engine has one; part of translation-cache identity. */
+    val engineModel: String = "",
+    /** The Custom AI server address, when applicable; the same model name on another server is another variant. */
+    val engineEndpoint: String = "",
     val sfxMode: SfxMode = SfxMode.REPLACE,
     val freeTextMode: FreeTextMode = FreeTextMode.OVERLAY,
     /** The lettering font, a Studio font id; null is the target language's default ([Settings.readerFontId]). */
@@ -24,6 +29,47 @@ data class TranslateConfig(
     /** How long one Custom AI call may run ([Settings.customTimeoutSec]); other engines keep the pipeline's own cap. */
     val customTimeoutMs: Long = Settings.DEFAULT_CUSTOM_TIMEOUT_SEC * 1000L,
 )
+
+/**
+ * Cache identity for everything in a [TranslateConfig] that can change the translated or rendered result.
+ *
+ * The patch cache historically keyed only image + languages + engine + pipeline version + font + a glossary/notes
+ * digest. That reused a page after the reader changed the model inside the same engine, the SFX mode, or the
+ * free-text mode. [patchVariant] is the value the pipeline should append to its patch-cache key; [sfxVariant] is
+ * the narrower identity used by the SFX cache. Notes are digested after [TranslationNotes.forPair], so the untouched
+ * English/honorific default does not create a different identity from its Arabic-pair equivalent.
+ */
+object TranslationCacheIdentity {
+    fun patchVariant(cfg: TranslateConfig): String = digest(
+        listOf(
+            cfg.src.code,
+            cfg.tgt.code,
+            cfg.engineId.name,
+            cfg.engineModel,
+            cfg.engineEndpoint,
+            cfg.sfxMode.name,
+            cfg.freeTextMode.name,
+            cfg.contextMode.name,
+            cfg.fontId.orEmpty(),
+            cfg.patchQuality.toString(),
+            instructions(cfg),
+        ),
+    )
+
+    fun sfxVariant(cfg: TranslateConfig): String = digest(
+        listOf(cfg.src.code, cfg.tgt.code, cfg.engineId.name, cfg.engineModel, cfg.engineEndpoint, instructions(cfg)),
+    )
+
+    private fun instructions(cfg: TranslateConfig): String =
+        cfg.glossary.entries.sortedBy { it.key }.joinToString("\n") { it.key + "\u0000" + it.value } +
+            "\u0001" + TranslationNotes.forPair(cfg.notes, cfg.src, cfg.tgt)
+
+    private fun digest(parts: List<String>): String =
+        MessageDigest.getInstance("SHA-256")
+            .digest(parts.joinToString("\u0002").toByteArray())
+            .take(12)
+            .joinToString("") { "%02x".format(it) }
+}
 
 /** Where the pipeline gets its pixels: a platform bitmap (the reader's viewport snapshot) the pipeline module unwraps. */
 sealed class ImageSource {
