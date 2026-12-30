@@ -18,6 +18,7 @@ import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
@@ -106,6 +107,27 @@ class ProviderEngineTest {
         // Resolved once per run: the next call goes straight to generateContent.
         engine.translate(req)
         assertEquals("/v1beta/models/gemma-4-26b-a4b-it:generateContent", server.takeRequest().path)
+    }
+
+    @Test
+    fun geminiPartlyGoodReplyKeepsWhatItGotAndAsksOnlyForTheRest() = runBlocking {
+        keys.set(EngineId.GEMINI, "g-key")
+        settings.setModel(EngineId.GEMINI, "gemini-3.5-flash-lite")
+        server.enqueue(MockResponse().setBody(
+            """{"candidates":[{"content":{"parts":[{"text":"[{\"i\":0,\"text\":\"Hello\"}]"}]}}]}""",
+        ))
+        server.enqueue(MockResponse().setBody(
+            """{"candidates":[{"content":{"parts":[{"text":"[{\"i\":1,\"text\":\"Thanks\"}]"}]}}]}""",
+        ))
+        val engine = GeminiEngine(testSupport(), keys, settings).apply { baseUrl = server.url("/v1beta").toString() }
+
+        assertEquals(listOf("Hello", "Thanks"), engine.translate(req).map { it.text })
+        assertEquals(2, server.requestCount)
+        server.takeRequest()
+        val second = server.takeRequest().body.readUtf8()
+        // Only the missing bubble is sent again; the good one is not paid for twice.
+        assertTrue(second.contains("ありがとう"), second)
+        assertFalse(second.contains("こんにちは"), second)
     }
 
     @Test
