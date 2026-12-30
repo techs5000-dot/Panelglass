@@ -8,6 +8,7 @@ import android.graphics.Path
 import android.os.LocaleList
 import android.text.Layout
 import android.text.StaticLayout
+import android.text.TextDirectionHeuristics
 import android.text.TextPaint
 import com.smnexstudio.panelglass.core.model.Bubble
 import com.smnexstudio.panelglass.core.model.Lang
@@ -176,6 +177,7 @@ class StudioRenderer @Inject constructor() {
             sp.color = style.outlineColor ?: if (Raster.lum(tp.color) < 128) Color.WHITE else Color.BLACK
             StaticLayout.Builder.obtain(text, 0, text.length, sp, layout.width)
                 .setAlignment(Layout.Alignment.ALIGN_CENTER).setLineSpacing(0f, TextFit.LINE_SPACING).setIncludePad(false)
+                .setTextDirection(if (rtl) TextDirectionHeuristics.RTL else TextDirectionHeuristics.LTR)
                 .build().draw(canvas)
         }
         layout.draw(canvas)
