@@ -71,7 +71,7 @@ class RegionClusterer(
         val state = ordered.map { it.state }.distinct().singleOrNull() ?: ReadState.READ
         val texts = if (state == ReadState.READ) ordered.filter { it.state == ReadState.READ }.map { it.text } else listOf(ordered.first().text)
         // Korean separates words with spaces, so its line breaks are word breaks; Japanese and Chinese lines join directly.
-        val text = joinText(texts, (vertical || lang.isCjk) && lang != Lang.KO)
+        val text = LineJoiner.join(texts, (vertical || lang.isCjk) && lang != Lang.KO)
         val bbox = ordered.map { it.bbox }.reduce(IntRect::union)
         val angle = ordered.map { it.angle }.average().toFloat()
         return TextRegion(bbox = bbox, kind = RegionKind.FREE, angle = angle, vertical = vertical, text = text, lines = ordered, state = state)
@@ -98,23 +98,47 @@ class RegionClusterer(
 
     private companion object { const val SAME_LINE_IOU = 0.8f }
 
-    private fun joinText(parts: List<String>, cjk: Boolean): String {
+}
+
+/**
+ * Joins OCR lines/regions in reading order. A hyphen at a line end is a word split, not a word break:
+ * "Bat-" + "man" is "Batman", never "Bat- man". A real compound keeps its hyphen ("well-" + "known",
+ * "Spider-" + "Man"); without a dictionary the distinction is heuristic, so common compound heads and a
+ * capitalised continuation keep it, while an ordinary lowercase continuation drops the soft hyphen.
+ */
+object LineJoiner {
+    private val compoundHeads = setOf(
+        "all", "cross", "down", "first", "full", "half", "high", "in", "long", "low", "mother", "father",
+        "brother", "sister", "on", "out", "over", "second", "self", "short", "third", "under", "up", "well",
+    )
+
+    fun join(parts: List<String>, cjk: Boolean): String {
         val sb = StringBuilder()
         for (p in parts) {
             val t = p.trim()
             if (t.isEmpty()) continue
-            if (sb.isNotEmpty()) {
-                val prev = sb.last(); val next = t.first()
-                val noSpace = cjk && (TextNorm.isCjk(prev) || TextNorm.isCjk(next))
-                if (!noSpace) sb.append(' ')
+            if (sb.isEmpty()) {
+                sb.append(t)
+                continue
             }
+            val prev = sb.last()
+            val next = t.first()
+            if (!cjk && prev == '-' && next.isLetter()) {
+                val head = sb.dropLast(1).takeLastWhile { it.isLetter() }.toString().lowercase()
+                val keepHyphen = head in compoundHeads || (next.isUpperCase() && sb.dropLast(1).any { it.isLowerCase() })
+                if (!keepHyphen) sb.deleteCharAt(sb.length - 1)
+                sb.append(t)
+                continue
+            }
+            val noSpace = cjk && (TextNorm.isCjk(prev) || TextNorm.isCjk(next))
+            if (!noSpace) sb.append(' ')
             sb.append(t)
         }
         return sb.toString()
     }
 }
 
-/** Orders regions the way a reader's eye moves: rows top-to-bottom, then right-to-left (JA) or left-to-right. */
+/** Orders regions the way a reader's eye moves: rows top-to-bottom, then right-to-left for JA/KO/ZH manga or left-to-right for English/Western comics. */
 object ReadingOrder {
     fun sort(regions: List<TextRegion>, rtl: Boolean): List<TextRegion> {
         if (regions.size <= 1) return regions
