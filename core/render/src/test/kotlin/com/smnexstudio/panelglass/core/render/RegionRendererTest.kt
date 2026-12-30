@@ -99,6 +99,14 @@ class RegionRendererTest {
         assertNotNull(renderer.render(src, sfx, "BAM", cfg.copy(sfxMode = SfxMode.REPLACE), null))
     }
 
+    @Test fun arabicDialogueAndEffectRenderWithRtlTarget() {
+        val arabicCfg = TranslateConfig(Lang.EN, Lang.AR, EngineId.GOOGLE)
+        assertNotNull(renderer.render(RasterPixelSource(page()), region(), "123 باتمان وصل", arabicCfg, null))
+        val sfx = region(kind = RegionKind.SFX, container = null)
+        assertTrue(RegionRenderer.isArabicSfx("بوووم", Lang.AR))
+        assertNotNull(renderer.render(RasterPixelSource(page()), sfx, "بوووم", arabicCfg.copy(sfxMode = SfxMode.REPLACE), null))
+    }
+
     /** Overlay mode covers free text with a panel instead of repainting the art. */
     @Test fun freeTextInOverlayModeGetsAPanelOverItsFootprint() {
         val free = region(kind = RegionKind.FREE, container = null)
