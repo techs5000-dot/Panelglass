@@ -29,7 +29,7 @@ import kotlin.coroutines.coroutineContext
 import kotlin.math.min
 import kotlin.math.roundToInt
 
-/** [ARCHIVE]: a comic archive, `.cbz` / `.zip` or `.cb7` / `.7z`. */
+/** [ARCHIVE]: a comic archive, `.cbz` / `.zip`, `.cb7` / `.7z` or `.cbr` / `.rar`. */
 enum class ImportSource { IMAGES, PDF, ARCHIVE }
 
 /** Pages staged from one pick, before the user confirms where they go. */
@@ -92,9 +92,9 @@ class StudioImporter @Inject constructor(
     }
 
     /**
-     * A comic archive: `.cbz` / `.zip` or `.cb7` / `.7z`, whatever its name says ([ArchiveReader] tells them apart by
-     * their bytes). The archive is read through a seekable channel on the picked file; a provider that only streams
-     * is copied into the cache first, within the total cap.
+     * A comic archive: `.cbz` / `.zip`, `.cb7` / `.7z` or `.cbr` / `.rar`, whatever its name says ([ArchiveReader]
+     * tells them apart by their bytes). The archive is opened read-only through a seekable channel on the picked
+     * file and never modified; a provider that only streams is copied into the cache first, within the total cap.
      */
     suspend fun archive(uri: Uri, progress: (done: Int, total: Int) -> Unit): Staging = staging { staged, skipped ->
         val name = displayName(uri)
