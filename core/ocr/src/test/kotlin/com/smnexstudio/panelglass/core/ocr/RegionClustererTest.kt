@@ -62,6 +62,19 @@ class RegionClustererTest {
         assertEquals("I never asked for this.", regions[0].text)
     }
 
+    /** A word split by a line-end hyphen joins as one word; a real compound keeps its hyphen. */
+    @Test
+    fun hyphenatedLinesJoinWithoutASpace() {
+        val lines = listOf(
+            TextLine(IntRect(120, 200, 280, 224), "Bat-"),
+            TextLine(IntRect(120, 228, 280, 252), "man is here."),
+        )
+        assertEquals("Batman is here.", clusterer.cluster(lines, Lang.EN).single().text)
+        assertEquals("well-known", LineJoiner.join(listOf("well-", "known"), cjk = false))
+        assertEquals("Spider-Man", LineJoiner.join(listOf("Spider-", "Man"), cjk = false))
+        assertEquals("something", LineJoiner.join(listOf("some-", "thing"), cjk = false))
+    }
+
     @Test
     fun distantBubblesStaySeparate() {
         val lines = listOf(
