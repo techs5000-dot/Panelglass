@@ -19,6 +19,7 @@ import com.smnexstudio.panelglass.core.model.TextNorm
 import com.smnexstudio.panelglass.core.model.TextRegion
 import com.smnexstudio.panelglass.core.model.TranslateConfig
 import com.smnexstudio.panelglass.core.model.TranslateRequest
+import com.smnexstudio.panelglass.core.model.TranslationCacheIdentity
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -110,9 +111,12 @@ class BatchingTranslator @Inject constructor(
         val out = arrayOfNulls<Reading>(job.regions.size)
         val pending = ArrayList<Pair<Int, Pending>>()
 
-        // Tier 1 + 2 for SFX, and duplicate collapsing across the image.
+        // Tier 1 + 2 for SFX, and duplicate collapsing across the image. The cache variant carries the engine,
+        // selected model, glossary and effective notes: a sound effect rendered by Gemma under one set of reader
+        // instructions is not silently reused after switching to Gemini or editing those instructions.
+        val sfxVariant = TranslationCacheIdentity.sfxVariant(cfg)
         val sfxKeys = job.regions.mapIndexedNotNull { i, r -> if (r.kind == RegionKind.SFX) i to TextNorm.sfxKey(r.text) else null }
-        val cached = sfxCache.lookup(sfxKeys.map { SfxCacheEntry.keyOf(it.second, cfg.src, cfg.tgt) }.toSet())
+        val cached = sfxCache.lookup(sfxKeys.map { SfxCacheEntry.keyOf(it.second, cfg.src, cfg.tgt, sfxVariant) }.toSet())
         val local = HashMap<String, Pending>()
         for ((i, region) in job.regions.withIndex()) {
             // Nothing could read an unreadable region: it is erased, never sent.
@@ -126,7 +130,7 @@ class BatchingTranslator @Inject constructor(
             if (region.kind == RegionKind.SFX) {
                 if (cfg.sfxMode == SfxMode.SKIP) continue
                 val norm = TextNorm.sfxKey(region.text)
-                val hit = sfxDictionary.lookup(region.text, cfg.src, cfg.tgt) ?: cached[SfxCacheEntry.keyOf(norm, cfg.src, cfg.tgt)]
+                val hit = sfxDictionary.lookup(region.text, cfg.src, cfg.tgt) ?: cached[SfxCacheEntry.keyOf(norm, cfg.src, cfg.tgt, sfxVariant)]
                 if (hit != null) { out[i] = Reading(hit, null); continue }
             }
             val dedupeKey = region.kind.name + "|" + (if (region.kind == RegionKind.SFX) TextNorm.sfxKey(region.text) else region.text.trim())
@@ -152,7 +156,7 @@ class BatchingTranslator @Inject constructor(
             val r = out[i] ?: continue
             if (job.regions[i].kind != RegionKind.SFX || r.text.isBlank()) continue
             val read = if (job.regions[i].unread) r.source?.takeIf { it.isNotBlank() } ?: continue else job.regions[i].text
-            store[SfxCacheEntry.keyOf(TextNorm.sfxKey(read), cfg.src, cfg.tgt)] = r.text
+            store[SfxCacheEntry.keyOf(TextNorm.sfxKey(read), cfg.src, cfg.tgt, sfxVariant)] = r.text
         }
         sfxCache.store(store)
         return out.toList()
@@ -266,14 +270,29 @@ class BatchingTranslator @Inject constructor(
 
 /** One region crop as a JPEG for an engine to read: legible lettering at the fewest image tokens. */
 object CropJpeg {
-    /** Longest side. A viewport bubble is 200-500 px; Gemini bills an image up to 384 px square as one tile. */
-    private const val MAX_SIDE = 512
+    /**
+     * Pixel budget, not just a longest-side cap. The old 512 px side turned a wide Studio caption such as
+     * 1600x300 into 512x96, where the lettering could become unreadable. Keeping the same 512x512 pixel budget
+     * while allowing a 1024 px long side sends that caption at 1024x192: no more pixels overall, but twice the
+     * letter height. A square crop is still bounded to about 512x512.
+     */
+    private const val MAX_SIDE = 1024
+    private const val MAX_PIXELS = 512 * 512
+
+    /** The size [encode] will send for a [width]x[height] crop; never upscales. */
+    fun targetSize(width: Int, height: Int): Pair<Int, Int> {
+        val w = width.coerceAtLeast(1)
+        val h = height.coerceAtLeast(1)
+        val bySide = MAX_SIDE.toDouble() / maxOf(w, h)
+        val byPixels = sqrt(MAX_PIXELS.toDouble() / (w.toDouble() * h.toDouble()))
+        val scale = minOf(1.0, bySide, byPixels)
+        return (w * scale).toInt().coerceAtLeast(1) to (h * scale).toInt().coerceAtLeast(1)
+    }
 
     fun encode(crop: Bitmap): ByteArray {
-        val longest = maxOf(crop.width, crop.height)
-        val scaled = if (longest <= MAX_SIDE) crop else {
-            val s = MAX_SIDE.toFloat() / longest
-            Bitmap.createScaledBitmap(crop, (crop.width * s).toInt().coerceAtLeast(1), (crop.height * s).toInt().coerceAtLeast(1), true)
+        val (targetWidth, targetHeight) = targetSize(crop.width, crop.height)
+        val scaled = if (targetWidth == crop.width && targetHeight == crop.height) crop else {
+            Bitmap.createScaledBitmap(crop, targetWidth, targetHeight, true)
         }
         val out = ByteArrayOutputStream()
         scaled.compress(Bitmap.CompressFormat.JPEG, 85, out)
