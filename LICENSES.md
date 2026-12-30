@@ -63,11 +63,17 @@ Apache License 2.0:
 - **Coil**, Coil Contributors
 - **Apache Commons Compress**, **Commons IO**, **Commons Lang** and **Commons Codec**, The Apache Software
   Foundation (this product includes software developed at The Apache Software Foundation, https://www.apache.org/)
+- **unrar5j** (RAR4/RAR5 reading for `.cbr` import), Stéphane Bury: Apache License 2.0, with parts under the
+  licences below. https://github.com/RealBurst/unrar5j
 
 Other licences:
 
 - **ONNX Runtime**, Microsoft: MIT License.
 - **XZ for Java**, Tukaani: BSD Zero Clause License (0BSD).
+- Parts of **unrar5j**: RAR5 and RAR4 decompression ported from libarchive, BSD 2-Clause License (Grzegorz
+  Antoniak; Tim Kientzle and Andres Mejia); RAR 1.5/2.x decompression ported from KaitoKit, MIT License (shunnag);
+  the PPMd variant H model, public domain (Igor Pavlov, Dmitry Shkarin); BLAKE2sp following the BLAKE2 reference
+  implementation, CC0 1.0 / OpenSSL / Apache License 2.0. Full notices are in [NOTICE](NOTICE).
 - **ML Kit** (text recognition, language identification, translation), Google:
   [ML Kit Terms](https://developers.google.com/ml-kit/terms).
 
@@ -85,3 +91,4 @@ The ad block lists are downloaded on your phone from each project and keep their
 - SIL Open Font License 1.1: https://openfontlicense.org
 - MIT License: https://opensource.org/license/mit
 - BSD Zero Clause License: https://opensource.org/license/0bsd
+- BSD 2-Clause License: https://opensource.org/license/bsd-2-clause
