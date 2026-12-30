@@ -221,13 +221,16 @@ class PanelCutter(
      */
     internal fun isGutterLine(values: IntArray, thr: Int): Boolean {
         if (values.isEmpty()) return false
-        val inkRatio = values.count { it <= thr }.toFloat() / values.size
-        if (inkRatio <= inkRatioThreshold) return true
         val sorted = values.sortedArray()
         val median = sorted[sorted.size / 2]
-        if (median > DARK_GUTTER_MAX && median < LIGHT_GUTTER_MIN) return false
         val uniformRatio = values.count { kotlin.math.abs(it - median) <= GUTTER_TONE_TOLERANCE }.toFloat() / values.size
-        return uniformRatio >= 1f - inkRatioThreshold
+        val uniform = uniformRatio >= 1f - inkRatioThreshold
+        // A flat mid-tone area is panel content (sky, a caption box), not a gutter, even when the
+        // Otsu threshold sits below it and it therefore contains no "ink" at all.
+        if (uniform && median > DARK_GUTTER_MAX && median < LIGHT_GUTTER_MIN) return false
+        val inkRatio = values.count { it <= thr }.toFloat() / values.size
+        if (inkRatio <= inkRatioThreshold) return true
+        return uniform
     }
 
     private companion object {
