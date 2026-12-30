@@ -98,6 +98,16 @@ class BatchingTranslatorTest {
     }
 
     @Test
+    fun cropSizeKeepsElongatedLetteringLegibleWithinThePixelBudget() {
+        // A wide Studio caption keeps twice the letter height of the old 512 px longest-side cap.
+        assertEquals(1024 to 192, CropJpeg.targetSize(1600, 300))
+        assertEquals(192 to 1024, CropJpeg.targetSize(300, 1600))
+        // A square crop stays at the old pixel budget, and a small crop is never upscaled.
+        assertEquals(512 to 512, CropJpeg.targetSize(1200, 1200))
+        assertEquals(320 to 180, CropJpeg.targetSize(320, 180))
+    }
+
+    @Test
     fun onDeviceModelGetsOneImagePerCall() = runBlocking {
         val runner = EchoRunner()
         qwen.runnerFactory = { runner }
