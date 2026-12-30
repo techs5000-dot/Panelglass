@@ -260,7 +260,7 @@
     <string name="studio_source_pdf">PDF</string>
     <string name="studio_source_pdf_note">Ogni pagina diventa un’immagine</string>
     <string name="studio_source_archive">Archivio fumetti</string>
-    <string name="studio_source_archive_note">CBZ, ZIP, CB7 o 7z; il suo ComicInfo.xml compila i dati</string>
+    <string name="studio_source_archive_note">CBZ, CBR, ZIP, RAR, CB7 o 7z; il suo ComicInfo.xml compila i dati</string>
     <string name="studio_reviewed">%1$d/%2$d revisionate</string>
     <string name="studio_chapters_section">Capitoli</string>
     <string name="studio_reorder_hint">Tieni premuto e trascina per cambiare l’ordine.</string>
@@ -320,7 +320,7 @@
     <string name="studio_skip_unsupported_format">formato non supportato</string>
     <string name="studio_skip_unsupported_compression">compressione non supportata</string>
     <string name="studio_skip_nested_archive">archivio dentro un archivio</string>
-    <string name="studio_error_not_archive">Impossibile aprire questo file come archivio. È danneggiato, oppure non è un file CBZ, ZIP, CB7 o 7z.</string>
+    <string name="studio_error_not_archive">Impossibile aprire questo file come archivio. È danneggiato, oppure non è un file CBZ, CBR, ZIP, RAR, CB7 o 7z.</string>
     <string name="studio_error_rar">Gli archivi RAR (.cbr, .rar) non si possono ancora importare. Ricrea le pagine come CBZ o 7z, poi importale di nuovo.</string>
     <string name="studio_error_encrypted_archive">Questo archivio è protetto da password. Rimuovi la password e importalo di nuovo.</string>
     <string name="studio_error_unsupported_compression">Questo archivio usa un metodo di compressione che non si può leggere. Ricrealo come CBZ o 7z, poi importalo di nuovo.</string>
