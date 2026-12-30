@@ -234,7 +234,7 @@ class ArchiveImporterTest {
         assertEquals(listOf("2.png" to SkipReason.UNSUPPORTED_COMPRESSION), r.skipped)
     }
 
-    // --- 7z and RAR ---
+    // --- 7z and RAR (.cbr) ---
 
     @Test fun aSevenZipArchiveIsReadWithItsComicInfo() {
         val xml = "<ComicInfo><Series>Invented</Series><Number>4</Number></ComicInfo>"
@@ -260,8 +260,105 @@ class ArchiveImporterTest {
         assertEquals(ArchiveReader.Format.UNKNOWN, format(ByteArray(0)))
     }
 
-    @Test fun aRarArchiveIsRefusedWithItsOwnReason() {
-        assertEquals(ImportRefused.Reason.RAR, refused(Fixtures.rar()))
+    @Test fun aDamagedRarArchiveIsRefusedAsNotAnArchive() {
+        assertEquals(ImportRefused.Reason.NOT_AN_ARCHIVE, refused(Fixtures.rar()))
+    }
+
+    @Test fun aRar5ArchiveIsReadWithFoldersComicInfoAndNaturalOrder() {
+        val xml = "<ComicInfo><Series>Invented</Series><Number>7</Number></ComicInfo>"
+        val archive = Fixtures.rar5(
+            listOf(
+                "ch/10.png" to Fixtures.png(20, 30),
+                "ch/2.png" to Fixtures.png(20, 30),
+                "ch/notes.txt" to "invented".toByteArray(),
+                "__MACOSX/ch/._2.png" to ByteArray(20),
+                "ComicInfo.xml" to xml.toByteArray(),
+            ),
+        )
+        val r = run(archive)
+        assertEquals(listOf("ch/2.png", "ch/10.png"), r.pages.map { it.name })
+        assertEquals("Invented", r.info?.series)
+        assertTrue(r.skipped.isEmpty(), r.skipped.toString())
+        assertTrue(scratch.listFiles().isNullOrEmpty(), "unpacked RAR entries are deleted once offered")
+    }
+
+    @Test fun aRar4ArchiveIsRead() {
+        val archive = Fixtures.rar4(listOf("10.png" to Fixtures.png(20, 30), "2.png" to Fixtures.png(20, 30)))
+        assertEquals(listOf("2.png", "10.png"), run(archive).pages.map { it.name })
+    }
+
+    @Test fun rarEntryNamesNeverBecomePaths() {
+        val archive = Fixtures.rar5(listOf("../../../../evil.png" to Fixtures.png(10, 10), "/abs/2.png" to Fixtures.png(10, 10)))
+        val r = run(archive)
+        assertEquals(2, r.pages.size)
+        r.pages.forEach { assertTrue(it.page.file.matches(Regex("pages/[0-9a-f]{32}/original\\.png")), it.page.file) }
+        assertFalse(File(tmp, "evil.png").exists())
+        assertFalse(File(tmp.parentFile, "evil.png").exists())
+    }
+
+    @Test fun anEncryptedRarIsRefused() {
+        // Encrypted headers hide the entry list; an encrypted entry in a clear list is refused the same way.
+        assertEquals(ImportRefused.Reason.ENCRYPTED_ARCHIVE, refused(Fixtures.rar4(emptyList(), mainFlags = 0x0080)))
+        val entry = Fixtures.rar4(listOf("1.png" to Fixtures.png(10, 10)), fileFlags = 0x0004)
+        assertEquals(ImportRefused.Reason.ENCRYPTED_ARCHIVE, refused(entry))
+    }
+
+    @Test fun aMultiVolumeRarIsRefusedAsUnsupported() {
+        val rar5 = Fixtures.rar5(listOf("1.png" to Fixtures.png(10, 10)), archiveFlags = 1)
+        assertEquals(ImportRefused.Reason.UNSUPPORTED_COMPRESSION, refused(rar5))
+        val rar4 = Fixtures.rar4(listOf("1.png" to Fixtures.png(10, 10)), mainFlags = 0x0001)
+        assertEquals(ImportRefused.Reason.UNSUPPORTED_COMPRESSION, refused(rar4))
+    }
+
+    @Test fun aRarEntryFailingItsChecksumRefusesTheImport() {
+        val archive = Fixtures.rar5(listOf("1.png" to Fixtures.png(10, 10)), badCrc = true)
+        assertEquals(ImportRefused.Reason.UNREADABLE, refused(archive))
+        assertTrue(scratch.listFiles().isNullOrEmpty(), "the partial entry is deleted")
+    }
+
+    @Test fun aRarEntryNeedingAHugeDictionaryIsRefusedBeforeAllocating() {
+        // Solid, method 1, largest dictionary field: a 4 GiB window, far above the import cap. (A non-solid
+        // entry's window is bounded by its own size, so the solid bit is what makes the dictionary count.)
+        val archive = Fixtures.rar5(listOf("1.png" to Fixtures.png(10, 10)), compressionInfo = (15L shl 10) or (1L shl 7) or 0x40)
+        assertEquals(ImportRefused.Reason.UNSUPPORTED_COMPRESSION, refused(archive))
+    }
+
+    @Test fun rarCapsStopOversizedPagesEntriesAndTotals() {
+        val page = Fixtures.rar5(listOf("big.png" to Fixtures.png(10, 10, filler = 50_000)))
+        assertEquals(ImportRefused.Reason.TOO_LARGE, refused(page, ImportLimits(maxFileBytes = 10_000)))
+        val many = Fixtures.rar5((1..6).map { "$it.txt" to ByteArray(1) })
+        assertEquals(ImportRefused.Reason.TOO_MANY_ENTRIES, refused(many, ImportLimits(maxEntries = 5)))
+        val limits = ImportLimits(maxFileBytes = 1L shl 40, maxTotalBytes = 8L * 1024)
+        val total = Fixtures.rar5(listOf("1.png" to Fixtures.png(10, 10, filler = 16_384)))
+        assertEquals(ImportRefused.Reason.TOO_LARGE, refused(total, limits))
+    }
+
+    @Test fun aSolidRarBombInALeftOutEntryIsRefusedFromItsDeclaredSizes() {
+        // Solid predecessors are decoded internally, so a left-out entry still has to fit the total cap declared.
+        val limits = ImportLimits(maxFileBytes = 1L shl 40, maxTotalBytes = 4L * 1024 * 1024)
+        val archive = Fixtures.rar5(
+            listOf("notes.txt" to ByteArray(8 * 1024 * 1024), "1.png" to Fixtures.png(10, 10)),
+            compressionInfo = 0x40, // solid, stored
+        )
+        assertEquals(ImportRefused.Reason.TOO_LARGE, refused(archive, limits))
+    }
+
+    @Test fun aCbrInsideAZipAndAZipInsideACbrBecomeChapterFolders() {
+        val innerCbr = Fixtures.rar5(listOf("img/01.png" to Fixtures.png(10, 10), "img/02.png" to Fixtures.png(10, 10)))
+        val pack = Fixtures.zip(listOf("Chapter 1.cbr" to innerCbr, "Chapter 2.cbz" to innerCbr)) // a RAR named .cbz
+        val r = run(pack)
+        assertEquals(
+            listOf("Chapter 1/img 01.png", "Chapter 1/img 02.png", "Chapter 2/img 01.png", "Chapter 2/img 02.png"),
+            r.pages.map { it.name },
+        )
+        val outerCbr = Fixtures.rar5(
+            listOf(
+                "Chapter 1.cbz" to Fixtures.zip(listOf("01.png" to Fixtures.png(10, 10))),
+                "loose.png" to Fixtures.png(10, 10),
+            ),
+        )
+        assertEquals(listOf("Chapter 1/01.png", "loose.png"), run(outerCbr).pages.map { it.name })
+        assertTrue(scratch.listFiles().isNullOrEmpty(), "inner archives are deleted once read")
     }
 
     @Test fun aSevenZipBombStopsAtTheTotalCap() {
@@ -310,13 +407,13 @@ class ArchiveImporterTest {
         assertEquals(listOf("Chapter 1/more.zip" to SkipReason.NESTED_ARCHIVE), r.skipped)
     }
 
-    @Test fun aBrokenOrRarInnerArchiveIsSkippedNotFatal() {
+    @Test fun aBrokenInnerArchiveIsSkippedNotFatal() {
         val pack = Fixtures.zip(
             listOf(
                 "Chapter 1.cbz" to Fixtures.zip(listOf("01.png" to Fixtures.png(10, 10))),
                 "Chapter 2.cbz" to "broken".toByteArray(),
-                "Chapter 3.cbr" to Fixtures.rar(),
-                "Chapter 4.cbz" to Fixtures.rar(), // a RAR named .cbz
+                "Chapter 3.cbr" to Fixtures.rar(), // a damaged RAR
+                "Chapter 4.cbz" to Fixtures.rar(), // a damaged RAR named .cbz
             ),
         )
         val r = run(pack)
@@ -324,8 +421,8 @@ class ArchiveImporterTest {
         assertEquals(
             listOf(
                 "Chapter 2.cbz" to SkipReason.UNREADABLE,
-                "Chapter 3.cbr" to SkipReason.UNSUPPORTED_FORMAT,
-                "Chapter 4.cbz" to SkipReason.UNSUPPORTED_FORMAT,
+                "Chapter 3.cbr" to SkipReason.UNREADABLE,
+                "Chapter 4.cbz" to SkipReason.UNREADABLE,
             ),
             r.skipped,
         )
