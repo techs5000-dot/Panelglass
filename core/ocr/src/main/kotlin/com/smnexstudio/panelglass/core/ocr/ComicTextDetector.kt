@@ -114,7 +114,14 @@ class ComicTextDetector @Inject constructor(
         val detectMs = System.currentTimeMillis() - detectStart
         val extra = MissedTextDetector.outside(missedBoxes, primary, bitmap.width, bitmap.height)
         val boxes = primary + extra
-        if (boxes.isEmpty()) return@withContext PageDetection(mlKit.detect(bitmap, lang))
+        if (boxes.isEmpty()) {
+            val lines = mlKit.detect(bitmap, lang)
+            // No container to crop: a page whose only lettering is white on dark art can read as nothing
+            // full-page, so give the high-contrast crop pass the whole page before giving up.
+            return@withContext PageDetection(
+                if (lines.none { l -> l.text.any(Char::isLetter) }) mlKitCrops.recognize(bitmap, lang) else lines
+            )
+        }
 
         if (!read) {
             // The engine reads the crops: one placeholder line per target, and no full-page backstop (text the detector
