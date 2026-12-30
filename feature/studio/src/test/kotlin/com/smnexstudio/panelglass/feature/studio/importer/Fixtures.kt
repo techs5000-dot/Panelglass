@@ -63,8 +63,96 @@ internal object Fixtures {
     fun jxlContainer() = be32(12) + "JXL ".toByteArray() + bytes(0x0D, 0x0A, 0x87, 0x0A) + ByteArray(40)
     fun bmp() = "BM".toByteArray() + ByteArray(60)
 
-    /** A RAR 5 signature and nothing usable after it: the importer only has to recognise it. */
+    /** A RAR 5 signature and nothing usable after it: a damaged .cbr, recognised by its first bytes. */
     fun rar() = "Rar!".toByteArray() + bytes(0x1A, 0x07, 0x01, 0x00) + ByteArray(64)
+
+    private fun vint(v: Long): ByteArray {
+        val out = ByteArrayOutputStream()
+        var rest = v
+        while (true) {
+            var b = (rest and 0x7F).toInt()
+            rest = rest ushr 7
+            if (rest != 0L) b = b or 0x80
+            out.write(b)
+            if (rest == 0L) break
+        }
+        return out.toByteArray()
+    }
+
+    private fun rar5Block(type: Int, flags: Int, body: ByteArray, data: ByteArray = ByteArray(0)): ByteArray {
+        val header = vint(type.toLong()) + vint(flags.toLong()) + body
+        val size = vint(header.size.toLong())
+        val crc = java.util.zip.CRC32().apply { update(size); update(header) }.value.toInt()
+        return le32(crc) + size + header + data
+    }
+
+    /**
+     * A RAR5 archive written by hand with stored entries, so the tests need no copyrighted .cbr and no RAR writer
+     * (creating RAR archives is the proprietary part). [archiveFlags] 1 is a multi-volume set; [compressionInfo]
+     * 0 is stored, 0x40 solid-stored, and a method/dictionary pair can be forged to test the dictionary cap.
+     */
+    fun rar5(
+        entries: List<Pair<String, ByteArray>>,
+        archiveFlags: Long = 0,
+        compressionInfo: Long = 0,
+        badCrc: Boolean = false,
+    ): ByteArray {
+        val out = ByteArrayOutputStream()
+        out.write(bytes(0x52, 0x61, 0x72, 0x21, 0x1A, 0x07, 0x01, 0x00))
+        out.write(rar5Block(1, 0, vint(archiveFlags))) // main archive header
+        for ((name, data) in entries) {
+            val nameBytes = name.toByteArray(Charsets.UTF_8)
+            val crc = java.util.zip.CRC32().apply { update(data) }.value.toInt() + if (badCrc) 1 else 0
+            val body = vint(data.size.toLong()) + // data area size
+                vint(0x04) + // file flags: CRC32 present
+                vint(data.size.toLong()) + // unpacked size
+                vint(0) + // attributes
+                le32(crc) +
+                vint(compressionInfo) +
+                vint(1) + // host OS: Unix
+                vint(nameBytes.size.toLong()) + nameBytes
+            out.write(rar5Block(2, 0x02, body, data)) // file header with a data area
+        }
+        out.write(rar5Block(5, 0, vint(0))) // end of archive
+        return out.toByteArray()
+    }
+
+    private fun rar4Block(type: Int, flags: Int, body: ByteArray, data: ByteArray = ByteArray(0)): ByteArray {
+        val header = bytes(type) + le16(flags) + le16(7 + body.size) + body
+        val crc = java.util.zip.CRC32().apply { update(header) }.value.toInt() and 0xFFFF
+        return le16(crc) + header + data
+    }
+
+    /**
+     * A RAR4 archive written by hand with stored entries. [mainFlags] 0x0001 is a multi-volume set and 0x0080
+     * encrypted headers; [fileFlags] 0x0004 marks every entry encrypted.
+     */
+    fun rar4(
+        entries: List<Pair<String, ByteArray>>,
+        mainFlags: Int = 0,
+        fileFlags: Int = 0,
+        badCrc: Boolean = false,
+    ): ByteArray {
+        val out = ByteArrayOutputStream()
+        out.write(bytes(0x52, 0x61, 0x72, 0x21, 0x1A, 0x07, 0x00))
+        out.write(rar4Block(0x73, mainFlags, ByteArray(6))) // main archive header, reserved fields
+        for ((name, data) in entries) {
+            val nameBytes = name.toByteArray(Charsets.US_ASCII)
+            val crc = java.util.zip.CRC32().apply { update(data) }.value.toInt() + if (badCrc) 1 else 0
+            val body = le32(data.size) + // packed size
+                le32(data.size) + // unpacked size
+                bytes(3) + // host OS: Unix
+                le32(crc) +
+                le32(0) + // file time
+                bytes(20, 0x30) + // version needed, method: store
+                le16(nameBytes.size) +
+                le32(0) + // attributes
+                nameBytes
+            out.write(rar4Block(0x74, 0x8000 or fileFlags, body, data)) // file header with additional data
+        }
+        out.write(rar4Block(0x7B, 0, ByteArray(0))) // end of archive
+        return out.toByteArray()
+    }
 
     /** One entry of [rawZip]: its name as raw bytes, its data stored (or flagged with another [method]). */
     class RawEntry(
