@@ -3,6 +3,7 @@ package com.smnexstudio.panelglass.core.engine.local
 import android.content.Context
 import com.smnexstudio.panelglass.core.data.prefs.SettingsRepository
 import com.smnexstudio.panelglass.core.engine.PromptParts
+import com.smnexstudio.panelglass.core.engine.TranslationEcho
 import com.smnexstudio.panelglass.core.engine.TranslationEngine
 import com.smnexstudio.panelglass.core.engine.llm.LlmContract
 import com.smnexstudio.panelglass.core.model.EngineException
@@ -14,6 +15,7 @@ import com.smnexstudio.panelglass.core.model.RegionKind
 import com.smnexstudio.panelglass.core.model.TextNorm
 import com.smnexstudio.panelglass.core.model.TranslateRequest
 import com.smnexstudio.panelglass.core.model.TranslatedItem
+import com.smnexstudio.panelglass.core.model.TranslationNotes
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -209,7 +211,7 @@ class LocalLlmEngine(
     private suspend fun translateChunk(r: LlmRunner, req: TranslateRequest): List<TranslatedItem> {
         val prompt = LocalPrompt.chat(LocalPrompt.system(req), LocalPrompt.payload(req.items)).copy(maxReplyTokens = LocalPrompt.maxReplyTokens(req.items))
         val reply = run(r, prompt) { LocalPrompt.replyComplete(it, req.items) }
-        val got = LocalPrompt.parse(reply, req.items, req.tgt)
+        val got = LocalPrompt.parse(reply, req.items, req.tgt, req.src, req.glossary)
         if (got.size < req.items.size) android.util.Log.i(TAG, "${model.name}: reply covered ${got.size}/${req.items.size} items")
         return req.items.map { item -> TranslatedItem(item.i, got[item.i] ?: plain(r, item, req)) }
     }
@@ -220,7 +222,7 @@ class LocalLlmEngine(
         val prompt = LocalPrompt.plain(item, req).copy(maxReplyTokens = LocalPrompt.maxReplyTokens(listOf(item)))
         val text = run(r, prompt) { t -> t.isNotBlank() && t.trimStart().contains('\n') || t.length > cap }
             .trim().lines().firstOrNull { it.isNotBlank() }?.trim()
-            ?.let { LocalPrompt.withoutStrayScript(LocalPrompt.withoutSource(it, item.text, req.tgt), req.tgt) } ?: ""
+            ?.let { LocalPrompt.withoutStrayScript(LocalPrompt.withoutSource(it, item.text, req.tgt, req.src), req.tgt) } ?: ""
         return text.ifEmpty { item.text }
     }
 
@@ -308,7 +310,8 @@ object LocalPrompt {
         // Numbered apart from the real lines (which start at 0): with 0 and 1 here, Qwen3 0.6B answered the page's
         // first two lines with the example's replies.
         if (req.tgt == Lang.EN) append("Example input:\n91: おはよう\n92: 何で知ってるの？\nExample reply:\n91: Good morning.\n92: How do you know that?\n")
-        if (req.notes.isNotBlank()) append("Reader's notes (follow them; use these pronouns):\n").append(req.notes.trim()).append('\n')
+        val notes = TranslationNotes.forPair(req.notes, req.src, req.tgt)
+        if (notes.isNotBlank()) append("Reader's notes (follow them; use these pronouns):\n").append(notes.trim()).append('\n')
         if (req.glossary.isNotEmpty()) {
             append("Glossary: ").append(PromptParts.glossaryInline(req.glossary)).append('\n')
         }
@@ -329,7 +332,13 @@ object LocalPrompt {
      * target is not a CJK language is an echo, not a translation, and is left out so the caller retries it alone.
      * A reply in the old JSON shape is accepted too.
      */
-    fun parse(reply: String, items: List<RegionItem>, tgt: Lang): Map<Int, String> {
+    fun parse(
+        reply: String,
+        items: List<RegionItem>,
+        tgt: Lang,
+        src: Lang = Lang.JA,
+        glossary: Map<String, String> = emptyMap(),
+    ): Map<Int, String> {
         val want = items.map { it.i }.toSet()
         val byI = items.associateBy { it.i }
         val out = HashMap<Int, String>()
@@ -337,16 +346,21 @@ object LocalPrompt {
             val m = LINE.matchEntire(line.trim()) ?: continue
             val i = m.groupValues[1].toIntOrNull() ?: continue
             if (i !in want || i in out) continue
-            val text = withoutSource(clean(m.groupValues[2]), byI[i]?.text.orEmpty(), tgt)
+            val text = withoutSource(clean(m.groupValues[2]), byI[i]?.text.orEmpty(), tgt, src)
             // `translation` alone is the format's placeholder copied back (Qwen3 0.6B into Spanish): retried alone.
             if (text.isNotEmpty() && !text.equals("translation", ignoreCase = true)) out[i] = text
         }
         if (out.isEmpty() && reply.contains('[')) {
-            runCatching { LlmContract.parse(EngineId.QWEN15_LOCAL, reply, items) }.getOrNull()?.forEach { if (it.text.isNotBlank()) out[it.i] = clean(it.text) }
+            runCatching { LlmContract.parse(EngineId.QWEN15_LOCAL, reply, items, src, tgt, glossary) }.getOrNull()
+                ?.forEach { if (it.text.isNotBlank()) out[it.i] = clean(it.text) }
         }
         // A line holding another writing system than the target's is an echo, or a switch of language mid-sentence (on a
         // phone run 물론 came back as もちろん, and "deeply" as गहराई, inside English lines): retried alone, not lettered.
-        out.entries.removeAll { (_, t) -> (tgt !in CJK_TARGETS && isEcho(t)) || hasStrayScript(t, tgt) }
+        // TranslationEcho also catches the reverse blind spot: a whole English sentence returned for Arabic.
+        out.entries.removeAll { (i, t) ->
+            val item = byI.getValue(i)
+            TranslationEcho.isEcho(item.text, t, src, tgt, item.kind, glossary) || hasStrayScript(t, tgt)
+        }
         return out
     }
 
@@ -395,30 +409,28 @@ object LocalPrompt {
      * the translation: lettered as it came, the source script went back onto the page. Only for a non-CJK target,
      * and only when what precedes the separator is the source itself or mostly CJK.
      */
-    fun withoutSource(text: String, source: String, tgt: Lang): String {
+    fun withoutSource(text: String, source: String, tgt: Lang, srcLang: Lang = Lang.JA): String {
         if (tgt in CJK_TARGETS) return text
         val src = oneLine(source)
         if (src.isNotEmpty() && text.startsWith(src)) {
             val rest = text.substring(src.length).trimStart().removePrefix("=>").removePrefix("->").removePrefix("→")
                 .trimStart(':', '：', '-', '–', '—', '=', ' ')
-            if (rest.any { it.isLetter() } && !isEcho(rest)) return rest.trim()
+            if (rest.any { it.isLetter() } && !isCjkEcho(rest) &&
+                !TranslationEcho.isEcho(source, rest, srcLang, tgt, RegionKind.ENCLOSED)
+            ) return rest.trim()
         }
         val m = SOURCE_PREFIX.find(text) ?: return text
         val head = m.groupValues[1]; val rest = m.groupValues[2].trim()
-        return if (isEcho(head) && rest.any { it.isLetter() } && !isEcho(rest)) rest else text
+        val headIsSource = isCjkEcho(head) ||
+            TranslationEcho.isEcho(head, head, srcLang, tgt, RegionKind.ENCLOSED)
+        return if (headIsSource && rest.any { it.isLetter() } && !isCjkEcho(rest) &&
+            !TranslationEcho.isEcho(source, rest, srcLang, tgt, RegionKind.ENCLOSED)
+        ) rest else text
     }
 
     /** Writing systems a translation into [tgt] may use: its own, plus Latin (names, brands) and neutral marks. */
-    private fun allowedScripts(tgt: Lang): Set<Character.UnicodeScript> = BASE_SCRIPTS + when (tgt) {
-        Lang.JA -> setOf(Character.UnicodeScript.HAN, Character.UnicodeScript.HIRAGANA, Character.UnicodeScript.KATAKANA)
-        Lang.KO -> setOf(Character.UnicodeScript.HANGUL, Character.UnicodeScript.HAN)
-        Lang.ZH, Lang.ZH_TW -> setOf(Character.UnicodeScript.HAN)
-        Lang.RU -> setOf(Character.UnicodeScript.CYRILLIC)
-        Lang.TH -> setOf(Character.UnicodeScript.THAI)
-        Lang.AR -> setOf(Character.UnicodeScript.ARABIC)
-        Lang.HI -> setOf(Character.UnicodeScript.DEVANAGARI)
-        else -> emptySet()
-    }
+    private fun allowedScripts(tgt: Lang): Set<Character.UnicodeScript> =
+        BASE_SCRIPTS + TranslationEcho.scriptsFor(tgt)
 
     /** A letter or combining mark (Devanagari's vowel signs are marks: ा) of a script [allowed] does not hold. */
     private fun isStray(cp: Int, allowed: Set<Character.UnicodeScript>) =
@@ -451,7 +463,7 @@ object LocalPrompt {
     }
 
     /** More than half the letters are CJK: the model repeated the source instead of translating it. */
-    private fun isEcho(text: String): Boolean {
+    private fun isCjkEcho(text: String): Boolean {
         val letters = text.filter { it.isLetter() }
         if (letters.isEmpty()) return false
         return letters.count(TextNorm::isCjk) * 2 > letters.length
@@ -472,7 +484,8 @@ object LocalPrompt {
             "This is a comic sound effect; reply with a short ${req.tgt.displayName} onomatopoeia."
         else "This is comic dialogue; keep it short and natural."
         val glossary = if (req.glossary.isEmpty()) "" else "\nGlossary: " + PromptParts.glossaryInline(req.glossary)
-        val notes = if (req.notes.isBlank()) "" else "\nReader's notes: " + req.notes.trim()
+        val effectiveNotes = TranslationNotes.forPair(req.notes, req.src, req.tgt)
+        val notes = if (effectiveNotes.isBlank()) "" else "\nReader's notes: " + effectiveNotes.trim()
         return chat(
             "You translate ${req.src.displayName} to ${req.tgt.displayName}. $kindHint Reply with only the translation, nothing else.$glossary$notes",
             item.text,
