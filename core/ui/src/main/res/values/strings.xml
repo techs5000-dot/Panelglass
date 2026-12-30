@@ -286,7 +286,7 @@
     <string name="studio_subtitle">Translate chapters into image files</string>
     <string name="studio_library">Your manga</string>
     <string name="studio_new_manga">New manga</string>
-    <string name="studio_empty">No manga yet. Import a chapter from images, a PDF or a comic archive (CBZ, ZIP, 7z).</string>
+    <string name="studio_empty">No manga yet. Import a chapter from images, a PDF or a comic archive (CBZ, CBR, ZIP, RAR, 7z).</string>
     <string name="studio_import">Import</string>
     <string name="studio_import_from">Import from</string>
     <string name="studio_source_images">Images</string>
@@ -294,7 +294,7 @@
     <string name="studio_source_pdf">PDF</string>
     <string name="studio_source_pdf_note">Every page becomes an image</string>
     <string name="studio_source_archive">Comic archive</string>
-    <string name="studio_source_archive_note">CBZ, ZIP, CB7 or 7z; its ComicInfo.xml fills in the details</string>
+    <string name="studio_source_archive_note">CBZ, CBR, ZIP, RAR, CB7 or 7z; its ComicInfo.xml fills in the details</string>
     <string name="studio_reviewed">%1$d/%2$d reviewed</string>
     <string name="studio_chapters_section">Chapters</string>
     <string name="studio_reorder_hint">Hold and drag to change the order.</string>
@@ -354,8 +354,8 @@
     <string name="studio_skip_unsupported_format">format not supported</string>
     <string name="studio_skip_unsupported_compression">compression not supported</string>
     <string name="studio_skip_nested_archive">archive inside an archive</string>
-    <string name="studio_error_not_archive">This file can\'t be opened as an archive. It\'s damaged, or it isn\'t a CBZ, ZIP, CB7 or 7z file.</string>
-    <string name="studio_error_rar">RAR archives (.cbr, .rar) can\'t be imported yet. Repack the pages as CBZ or 7z, then import them again.</string>
+    <string name="studio_error_not_archive">This file can\'t be opened as an archive. It\'s damaged, or it isn\'t a CBZ, CBR, ZIP, RAR, CB7 or 7z file.</string>
+    <string name="studio_error_rar">This RAR archive uses a variant that can\'t be imported. Repack the pages as CBZ or 7z, then import them again.</string>
     <string name="studio_error_encrypted_archive">This archive is password-protected. Remove the password, then import it again.</string>
     <string name="studio_error_unsupported_compression">This archive uses a compression method that can\'t be read. Repack it as CBZ or 7z, then import it again.</string>
     <string name="studio_error_encrypted_pdf">This PDF is password-protected. Remove the password, then import it again.</string>
