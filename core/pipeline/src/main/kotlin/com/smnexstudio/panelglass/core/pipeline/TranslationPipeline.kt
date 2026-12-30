@@ -12,6 +12,7 @@ import com.smnexstudio.panelglass.core.engine.TranslateJob
 import com.smnexstudio.panelglass.core.model.ContextPair
 import com.smnexstudio.panelglass.core.model.EngineException
 import com.smnexstudio.panelglass.core.model.EngineFailure
+import com.smnexstudio.panelglass.core.model.TranslationCacheIdentity
 import com.smnexstudio.panelglass.core.model.EngineId
 import com.smnexstudio.panelglass.core.model.ImageSource
 import com.smnexstudio.panelglass.core.model.IntRect
@@ -24,6 +25,7 @@ import com.smnexstudio.panelglass.core.model.SfxMode
 import com.smnexstudio.panelglass.core.model.SkipReason
 import com.smnexstudio.panelglass.core.model.TextRegion
 import com.smnexstudio.panelglass.core.model.TranslateConfig
+import com.smnexstudio.panelglass.core.ocr.LineJoiner
 import com.smnexstudio.panelglass.core.ocr.TextDetector
 import com.smnexstudio.panelglass.core.ocr.raster.Gray
 import com.smnexstudio.panelglass.core.render.RegionRenderer
@@ -169,7 +171,7 @@ class TranslationPipeline @Inject constructor(
         val native = (source as? ImageSource.Native)?.handle as? Bitmap ?: throw IllegalArgumentException("Unreadable image source")
         val cfg = series.resolve(baseCfg)
         val hash = nativeHash(native)
-        val cacheKey = patchCache.key(hash, cfg.src, cfg.tgt, cfg.engineId, PIPELINE_VERSION, cfg.fontId, SeriesResolver.digest(cfg))
+        val cacheKey = patchCache.key(hash, cfg.src, cfg.tgt, cfg.engineId, PIPELINE_VERSION, cfg.fontId, TranslationCacheIdentity.patchVariant(cfg))
         (if (bypassCache) null else patchCache.get(cacheKey))?.let { hit ->
             hit.patches.forEach(onPatch)
             onStage(Stage.DONE)
@@ -399,7 +401,7 @@ class TranslationPipeline @Inject constructor(
             if (crop !== bitmap) crop.recycle()
         }
         val lines = found.flatMap { it.lines }.map { it.copy(bbox = it.bbox.offset(r.left, r.top)) }
-        val text = found.joinToString(if (cfg.src.isCjk) "" else " ") { it.text }.trim()
+        val text = LineJoiner.join(found.map { it.text }, cfg.src.isCjk && cfg.src != Lang.KO)
         TextRegion(
             bbox = r, kind = kind, text = text, lines = lines, container = r,
             vertical = found.any { it.vertical },
@@ -466,7 +468,7 @@ class TranslationPipeline @Inject constructor(
         }
 
         /** Bump whenever rendering changes so stale patches are not served from the disk cache. */
-        const val PIPELINE_VERSION = 15
+        const val PIPELINE_VERSION = 16
         const val MIN_EDGE = 96
         private const val TAG = "TranslationPipeline"
         const val STAGE_TIMEOUT_MS = 50_000L
