@@ -54,6 +54,7 @@ dependencies {
     implementation(libs.androidx.core.ktx)
     implementation(libs.commons.compress)
     implementation(libs.xz)
+    implementation(libs.unrar5j)
 
     testImplementation(libs.junit.jupiter)
     testImplementation(libs.junit.vintage)
