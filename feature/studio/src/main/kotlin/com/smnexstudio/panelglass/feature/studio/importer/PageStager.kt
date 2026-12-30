@@ -24,12 +24,16 @@ data class ImportLimits(
 
 /**
  * Why a file was left out of an import. [UNSUPPORTED_FORMAT]: an image the Studio can't decode (HEIC, JPEG XL, BMP,
- * TIFF) or a RAR inside an archive; [UNSUPPORTED_COMPRESSION]: an archive entry packed with a method that can't be
- * read; [NESTED_ARCHIVE]: an archive two levels deep.
+ * TIFF); [UNSUPPORTED_COMPRESSION]: an archive entry packed with a method that can't be read, or a multi-volume RAR
+ * set; [NESTED_ARCHIVE]: an archive two levels deep.
  */
 enum class SkipReason { NOT_AN_IMAGE, TOO_LARGE, TOO_MANY_PIXELS, UNREADABLE, UNSUPPORTED_FORMAT, UNSUPPORTED_COMPRESSION, NESTED_ARCHIVE }
 
-/** Why an import was refused as a whole; for [Reason.NO_SPACE], about how many bytes it [needed] and how many were [free] (0: unknown). */
+/**
+ * Why an import was refused as a whole; for [Reason.NO_SPACE], about how many bytes it [needed] and how many were
+ * [free] (0: unknown). [Reason.RAR] is no longer raised now that RAR imports; it stays for the import screen's
+ * exhaustive message mapping until that text is updated.
+ */
 class ImportRefused(val reason: Reason, val needed: Long = 0, val free: Long = 0) : IOException(reason.name) {
     enum class Reason {
         NOT_AN_ARCHIVE, RAR, ENCRYPTED_ARCHIVE, UNSUPPORTED_COMPRESSION, ENCRYPTED_PDF, NOT_A_PDF,
