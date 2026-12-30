@@ -255,7 +255,7 @@
     <string name="studio_source_pdf">PDF</string>
     <string name="studio_source_pdf_note">各ページが画像になります</string>
     <string name="studio_source_archive">コミックアーカイブ</string>
-    <string name="studio_source_archive_note">CBZ・ZIP・CB7・7z。ComicInfo.xml から詳細を入力します</string>
+    <string name="studio_source_archive_note">CBZ・CBR・ZIP・RAR・CB7・7z。ComicInfo.xml から詳細を入力します</string>
     <string name="studio_reviewed">%1$d/%2$d 確認済み</string>
     <string name="studio_chapters_section">章</string>
     <string name="studio_reorder_hint">長押ししてドラッグすると順番を変えられます。</string>
@@ -315,7 +315,7 @@
     <string name="studio_skip_unsupported_format">対応していない形式</string>
     <string name="studio_skip_unsupported_compression">対応していない圧縮方式</string>
     <string name="studio_skip_nested_archive">アーカイブ内のアーカイブ</string>
-    <string name="studio_error_not_archive">このファイルをアーカイブとして開けません。壊れているか、CBZ・ZIP・CB7・7z ではありません。</string>
+    <string name="studio_error_not_archive">このファイルをアーカイブとして開けません。壊れているか、CBZ・CBR・ZIP・RAR・CB7・7z ではありません。</string>
     <string name="studio_error_rar">RAR アーカイブ（.cbr、.rar）はまだインポートできません。ページを CBZ か 7z に詰め直してから、もう一度インポートしてください。</string>
     <string name="studio_error_encrypted_archive">このアーカイブはパスワードで保護されています。パスワードを外してから、もう一度インポートしてください。</string>
     <string name="studio_error_unsupported_compression">このアーカイブは読み込めない圧縮方式を使っています。CBZ か 7z に詰め直してから、もう一度インポートしてください。</string>
