@@ -185,6 +185,29 @@ class RegistryAndQwenTest {
     }
 
     @Test
+    fun englishEchoForArabicIsDroppedForThePerItemRetry() {
+        val english = listOf(
+            RegionItem(0, "img", RegionKind.ENCLOSED, "Wait for me."),
+            RegionItem(1, "img", RegionKind.ENCLOSED, "I understand now."),
+            RegionItem(2, "img", RegionKind.CAPTION, "Batman"),
+            RegionItem(3, "img", RegionKind.SFX, "BOOM"),
+        )
+        val got = LocalPrompt.parse(
+            "0: Wait for me.\n1: أفهم الآن.\n2: Batman\n3: BOOM",
+            english,
+            Lang.AR,
+            Lang.EN,
+            mapOf("Batman" to "Batman"),
+        )
+        assertEquals(mapOf(1 to "أفهم الآن.", 2 to "Batman", 3 to "BOOM"), got)
+        // A repeated source prefix is cut when the rest really is Arabic.
+        assertEquals(
+            "انتظرني.",
+            LocalPrompt.withoutSource("Wait for me: انتظرني.", "Wait for me.", Lang.AR, Lang.EN),
+        )
+    }
+
+    @Test
     fun replyIsCompleteOnceEveryLineIsFinishedOrTheModelInventsMore() {
         val items = listOf(RegionItem(4, "img", RegionKind.ENCLOSED, "文"), RegionItem(5, "img", RegionKind.ENCLOSED, "字"))
         assertTrue(!LocalPrompt.replyComplete("4: Hel", items))
