@@ -154,7 +154,4 @@ Return:
 
 Start with the audit and baseline build/tests. Then implement the smallest set of changes that addresses the confirmed English-to-Arabic defects, in priority order, and verify each change before moving to the next.
 
-
-## Implementation checkpoint
-
-Muse implemented the English-to-Arabic fixes and CBR/RAR import on this branch after Antigravity quota stopped. See draft PR #1 for the verified/unverified report. CI must pass before any merge or APK installation.
+CI was re-triggered after the first queued run was cancelled.
