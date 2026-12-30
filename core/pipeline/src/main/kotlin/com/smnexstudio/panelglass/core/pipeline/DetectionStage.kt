@@ -8,6 +8,7 @@ import com.smnexstudio.panelglass.core.model.RegionKind
 import com.smnexstudio.panelglass.core.model.TextLine
 import com.smnexstudio.panelglass.core.model.TextRegion
 import com.smnexstudio.panelglass.core.ocr.BoxKind
+import com.smnexstudio.panelglass.core.ocr.LineJoiner
 import com.smnexstudio.panelglass.core.ocr.PageDetection
 import com.smnexstudio.panelglass.core.ocr.PanelCutter
 import com.smnexstudio.panelglass.core.ocr.RegionBuilder
@@ -187,13 +188,13 @@ class DetectionStage(private val detector: TextDetector) {
             if (groups.isEmpty()) return regions
             val merged = HashMap<Int, TextRegion>()
             val gone = HashSet<Int>()
-            val sep = if (lang.isCjk && lang != Lang.KO) "" else " "
+            val cjk = lang.isCjk && lang != Lang.KO
             for ((_, members) in groups) {
                 val ordered = ReadingOrder.sort(members.map { it.value }, lang.rtlReading)
                 val first = ordered.first()
                 merged[members.minOf { it.index }] = first.copy(
                     bbox = ordered.map { it.bbox }.reduce(IntRect::union),
-                    text = ordered.joinToString(sep) { it.text.trim() },
+                    text = LineJoiner.join(ordered.map { it.text }, cjk),
                     lines = ordered.flatMap { it.lines },
                     vertical = ordered.count { it.vertical } * 2 >= ordered.size,
                 )
