@@ -75,6 +75,22 @@ class SfxRendererTest {
         assertEquals(200f, (f[0].x + f[2].x) / 2f, 0.5f)
     }
 
+    /** Arabic joins: no curved path, no letter-spacing preset effect, no near-vertical default. */
+    @Test fun arabicEffectStaysOnAShapedStraightBaseline() {
+        val b = sfx().copy(translatedText = "بوووم")
+        val curved = b.copy(
+            sfx = SfxPreset.RUMBLE.apply(b.sfx!!, b, Lang.AR).copy(
+                transform = b.sfx!!.transform.copy(rotationDeg = -75f, curve = 0.8f),
+            ),
+        )
+        assertTrue(!SfxRenderer.drawsOnPath(curved.translatedText, Lang.AR))
+        val effective = SfxRenderer.effectiveTransform(curved.sfx!!, curved.translatedText, Lang.AR)
+        assertEquals(15f, effective.rotationDeg, 0.01f)
+        assertEquals(0f, effective.curve, 0.01f)
+        val drawn = changed(page(), renderer.render(page(), listOf(curved), Lang.AR))
+        assertTrue("the Arabic effect was drawn", drawn.size > 50)
+    }
+
     @Test fun presetsSetTheLookAndKeepThePlace() {
         val b = sfx()
         val impact = SfxPreset.IMPACT.apply(b.sfx!!, b, Lang.EN)
