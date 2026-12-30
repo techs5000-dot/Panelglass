@@ -41,7 +41,8 @@ class PanelCutter(
             gray = gray,
             thr = thr,
             depth = 0,
-            horizontalFirst = true
+            horizontalFirst = true,
+            rtl = rtl
         )
 
         val upscaled = scaledPanels.map { r ->
@@ -57,8 +58,9 @@ class PanelCutter(
             return listOf(Panel(bounds = fullRect, index = 0))
         }
 
-        val ordered = orderPanels(upscaled, rtl)
-        return ordered.mapIndexed { idx, rect -> Panel(bounds = rect, index = idx) }
+        // recursiveCut already returns reading order, preserving the cut hierarchy (a tall side panel
+        // stays with its column instead of being flattened into a row with the panels beside it).
+        return upscaled.mapIndexed { idx, rect -> Panel(bounds = rect, index = idx) }
     }
 
     /**
@@ -105,7 +107,8 @@ class PanelCutter(
         gray: Gray,
         thr: Int,
         depth: Int,
-        horizontalFirst: Boolean
+        horizontalFirst: Boolean,
+        rtl: Boolean
     ): List<IntRect> {
         if (depth >= maxCutDepth || rect.width < 10 || rect.height < 10) {
             return listOf(rect)
@@ -114,15 +117,19 @@ class PanelCutter(
         val cut1 = if (horizontalFirst) findBestHorizontalCut(rect, gray, thr) else findBestVerticalCut(rect, gray, thr)
         if (cut1 != null) {
             val (r1, r2) = cut1
-            return recursiveCut(r1, gray, thr, depth + 1, !horizontalFirst) +
-                   recursiveCut(r2, gray, thr, depth + 1, !horizontalFirst)
+            val first = recursiveCut(r1, gray, thr, depth + 1, !horizontalFirst, rtl)
+            val second = recursiveCut(r2, gray, thr, depth + 1, !horizontalFirst, rtl)
+            // Horizontal: top before bottom. Vertical: right before left only for RTL manga;
+            // English/Western comics read left-to-right.
+            return if (!horizontalFirst && rtl) second + first else first + second
         }
 
         val cut2 = if (horizontalFirst) findBestVerticalCut(rect, gray, thr) else findBestHorizontalCut(rect, gray, thr)
         if (cut2 != null) {
             val (r1, r2) = cut2
-            return recursiveCut(r1, gray, thr, depth + 1, horizontalFirst) +
-                   recursiveCut(r2, gray, thr, depth + 1, horizontalFirst)
+            val first = recursiveCut(r1, gray, thr, depth + 1, horizontalFirst, rtl)
+            val second = recursiveCut(r2, gray, thr, depth + 1, horizontalFirst, rtl)
+            return if (horizontalFirst && rtl) second + first else first + second
         }
 
         return listOf(rect)
@@ -136,12 +143,8 @@ class PanelCutter(
 
         val margin = maxOf(2, (rect.height * 0.05f).toInt())
         for (y in (rect.top + margin) until (rect.bottom - margin)) {
-            var ink = 0
-            for (x in rect.left until rect.right) {
-                if (gray[x, y] < thr) ink++
-            }
-            val inkRatio = ink.toFloat() / rect.width
-            if (inkRatio <= inkRatioThreshold) {
+            val values = IntArray(rect.width) { x -> gray[rect.left + x, y] }
+            if (isGutterLine(values, thr)) {
                 if (curStart < 0) curStart = y
             } else {
                 if (curStart >= 0) {
@@ -179,12 +182,8 @@ class PanelCutter(
 
         val margin = maxOf(2, (rect.width * 0.05f).toInt())
         for (x in (rect.left + margin) until (rect.right - margin)) {
-            var ink = 0
-            for (y in rect.top until rect.bottom) {
-                if (gray[x, y] < thr) ink++
-            }
-            val inkRatio = ink.toFloat() / rect.height
-            if (inkRatio <= inkRatioThreshold) {
+            val values = IntArray(rect.height) { y -> gray[x, rect.top + y] }
+            if (isGutterLine(values, thr)) {
                 if (curStart < 0) curStart = x
             } else {
                 if (curStart >= 0) {
@@ -214,21 +213,26 @@ class PanelCutter(
         return null
     }
 
-    private fun orderPanels(panels: List<IntRect>, rtl: Boolean): List<IntRect> {
-        if (panels.size <= 1) return panels
-        val sorted = panels.sortedBy { it.top }
-        val medianH = sorted.map { it.height }.sorted()[sorted.size / 2].coerceAtLeast(1)
-        val rows = mutableListOf<MutableList<IntRect>>()
-        for (p in sorted) {
-            val row = rows.lastOrNull()
-            if (row != null && p.top - row.first().top <= medianH * 0.5f) {
-                row.add(p)
-            } else {
-                rows.add(mutableListOf(p))
-            }
-        }
-        return rows.flatMap { row ->
-            if (rtl) row.sortedByDescending { it.right } else row.sortedBy { it.left }
-        }
+    /**
+     * A gutter line is either mostly non-ink (the classic white gutter; ink is at or below the Otsu
+     * threshold, so pure black counts) or a near-uniform extreme tone. The second case is the black
+     * gutter of a Western comic page: every pixel is "ink" to a dark-only test, so it never cut.
+     * A mid-tone flat area (sky, a caption box) is not accepted on uniformity alone.
+     */
+    internal fun isGutterLine(values: IntArray, thr: Int): Boolean {
+        if (values.isEmpty()) return false
+        val inkRatio = values.count { it <= thr }.toFloat() / values.size
+        if (inkRatio <= inkRatioThreshold) return true
+        val sorted = values.sortedArray()
+        val median = sorted[sorted.size / 2]
+        if (median > DARK_GUTTER_MAX && median < LIGHT_GUTTER_MIN) return false
+        val uniformRatio = values.count { kotlin.math.abs(it - median) <= GUTTER_TONE_TOLERANCE }.toFloat() / values.size
+        return uniformRatio >= 1f - inkRatioThreshold
+    }
+
+    private companion object {
+        const val DARK_GUTTER_MAX = 40
+        const val LIGHT_GUTTER_MIN = 215
+        const val GUTTER_TONE_TOLERANCE = 24
     }
 }
