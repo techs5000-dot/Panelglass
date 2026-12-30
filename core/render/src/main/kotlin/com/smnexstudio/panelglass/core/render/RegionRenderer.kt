@@ -8,10 +8,13 @@ import android.graphics.Path
 import android.graphics.Typeface
 import android.text.Layout
 import android.text.StaticLayout
+import android.text.TextDirectionHeuristics
 import android.text.TextPaint
+import com.smnexstudio.panelglass.core.model.FontRole
 import com.smnexstudio.panelglass.core.model.FreeTextMode
 import com.smnexstudio.panelglass.core.model.GlyphMask
 import com.smnexstudio.panelglass.core.model.IntRect
+import com.smnexstudio.panelglass.core.model.Lang
 import com.smnexstudio.panelglass.core.model.Patch
 import com.smnexstudio.panelglass.core.model.RegionKind
 import com.smnexstudio.panelglass.core.model.SfxMode
@@ -20,6 +23,7 @@ import com.smnexstudio.panelglass.core.model.TranslateConfig
 import com.smnexstudio.panelglass.core.ocr.raster.PixelSource
 import com.smnexstudio.panelglass.core.ocr.raster.Gray
 import com.smnexstudio.panelglass.core.ocr.raster.Raster
+import java.util.Locale
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.math.abs
@@ -175,7 +179,7 @@ class RegionRenderer @Inject constructor(
                     canvas.save(); canvas.rotate(region.angle, local.centerX, local.centerY)
                     drawFitted(canvas, local, text, region, cfg, outline = outline, onPanel = panel, debug = debug); canvas.restore()
                 }
-                RegionKind.SFX -> drawSfx(canvas, local, text, region, erase?.glyphMask)
+                RegionKind.SFX -> drawSfx(canvas, local, text, region, erase?.glyphMask, cfg)
             }
             return patchOf(bmp, cropRect, page, cfg)
         } catch (t: Throwable) {
@@ -223,7 +227,7 @@ class RegionRenderer @Inject constructor(
         val inset = max(1, (min(box.width, box.height) * 0.04f).toInt())
         val inner = box.inflate(-inset)
         val maxSize = max(10f, region.fontSizePx * (if (region.container != null) 1.3f else 1.2f))
-        TextFit.fit(text, inner.width.coerceAtLeast(8), inner.height.coerceAtLeast(8), tp, maxSize, min(MIN_LEGIBLE_PX, maxSize), null)
+        TextFit.fit(text, inner.width.coerceAtLeast(8), inner.height.coerceAtLeast(8), tp, maxSize, min(MIN_LEGIBLE_PX, maxSize), null, rtl = cfg.tgt == Lang.AR)
         return tp.textSize
     }
 
@@ -234,7 +238,7 @@ class RegionRenderer @Inject constructor(
         tp.textSize = MIN_LEGIBLE_PX
         val inset = max(1, (min(box.width, box.height) * 0.04f).toInt())
         val inner = box.inflate(-inset)
-        return TextFit.fitsAt(text, inner.width.coerceAtLeast(8), inner.height.coerceAtLeast(8), tp)
+        return TextFit.fitsAt(text, inner.width.coerceAtLeast(8), inner.height.coerceAtLeast(8), tp, rtl = cfg.tgt == Lang.AR)
     }
 
     private fun drawFitted(canvas: Canvas, box: IntRect, text: String, region: TextRegion, cfg: TranslateConfig, outline: Boolean, onPanel: Boolean = false, debug: ((String) -> Unit)? = null) {
@@ -247,7 +251,7 @@ class RegionRenderer @Inject constructor(
         // Latin lettering reads smaller than kanji of the same em; allow the fit to grow past the source size.
         val maxSize = max(10f, region.fontSizePx * (if (region.container != null) 1.3f else 1.2f))
         val why = if (debug != null) StringBuilder() else null
-        val layout = TextFit.fit(text, inner.width.coerceAtLeast(8), inner.height.coerceAtLeast(8), tp, maxSize, min(MIN_LEGIBLE_PX, maxSize), why)
+        val layout = TextFit.fit(text, inner.width.coerceAtLeast(8), inner.height.coerceAtLeast(8), tp, maxSize, min(MIN_LEGIBLE_PX, maxSize), why, rtl = cfg.tgt == Lang.AR)
         debug?.invoke("fit box=${inner.width}x${inner.height} max=${maxSize.toInt()} size=${tp.textSize.toInt()} lines=${layout.lineCount} tried:$why")
         val x = inner.left + (inner.width - layout.width) / 2f
         val y = inner.top + (inner.height - layout.height) / 2f
@@ -258,7 +262,9 @@ class RegionRenderer @Inject constructor(
             sp.strokeWidth = (tp.textSize * 0.16f).coerceIn(3f, 4.5f)
             sp.color = if (Raster.lum(tp.color) < 128) Color.WHITE else Color.BLACK
             StaticLayout.Builder.obtain(text, 0, text.length, sp, layout.width)
-                .setAlignment(Layout.Alignment.ALIGN_CENTER).setLineSpacing(0f, LINE_SPACING).setIncludePad(false).build().draw(canvas)
+                .setAlignment(Layout.Alignment.ALIGN_CENTER).setLineSpacing(0f, LINE_SPACING).setIncludePad(false)
+                .setTextDirection(if (cfg.tgt == Lang.AR) TextDirectionHeuristics.RTL else TextDirectionHeuristics.LTR)
+                .build().draw(canvas)
         }
         layout.draw(canvas)
         canvas.restore()
@@ -277,13 +283,13 @@ class RegionRenderer @Inject constructor(
         val minLegible = max(MIN_LEGIBLE_PX, region.fontSizePx * MIN_LEGIBLE_OF_SOURCE)
         val w0 = box.width - 2 * inset; val h0 = box.height - 2 * inset
         tp.textSize = minLegible
-        if (TextFit.fitsAt(text, w0, h0, tp)) return null
+        if (TextFit.fitsAt(text, w0, h0, tp, rtl = cfg.tgt == Lang.AR)) return null
         val maxW = (box.width * MAX_WIDEN).toInt().coerceAtMost(pageW)
         var w = box.width
         val step = max(4, box.width / 8)
         while (w < maxW) {
             w = min(maxW, w + step)
-            if (TextFit.fitsAt(text, w - 2 * inset, h0, tp)) break
+            if (TextFit.fitsAt(text, w - 2 * inset, h0, tp, rtl = cfg.tgt == Lang.AR)) break
         }
         var left = box.centerX.toInt() - w / 2
         left = left.coerceIn(0, max(0, pageW - w))
@@ -302,18 +308,23 @@ class RegionRenderer @Inject constructor(
     // ---- sound effects ---------------------------------------------------------------------
 
     /**
-     * Overlay the English effect on the original lettering. Geometry comes from PCA over the glyph
+     * Overlay the translated effect on the original lettering. Geometry comes from PCA over the glyph
      * mask: rotation from the principal axis, size from the extents, area matched to the original.
+     * Arabic is a joined script: it keeps the target script's SFX face, no paint skew, and a straight
+     * shaped baseline below instead of glyphs laid along a curved path.
      */
-    private fun drawSfx(canvas: Canvas, box: IntRect, text: String, region: TextRegion, mask: GlyphMask?) {
+    private fun drawSfx(canvas: Canvas, box: IntRect, text: String, region: TextRegion, mask: GlyphMask?, cfg: TranslateConfig) {
         val p = paints.get()!!
         val tp = p.text; val sp = p.stroke
-        tp.typeface = Fonts.sfx(); sp.typeface = tp.typeface
-        tp.textSkewX = -0.12f; sp.textSkewX = -0.12f
+        val arabic = isArabicSfx(text, cfg.tgt)
+        tp.typeface = if (arabic) StudioFonts.typeface(cfg.fontId, cfg.tgt, bold = false, italic = false, FontRole.SFX) else Fonts.sfx()
+        sp.typeface = tp.typeface
+        tp.textSkewX = if (arabic) 0f else -0.12f; sp.textSkewX = tp.textSkewX
+        tp.letterSpacing = 0f; sp.letterSpacing = 0f
         tp.color = if (Raster.lum(region.fgColor) < 128) Color.BLACK else Color.WHITE
         sp.color = if (tp.color == Color.BLACK) Color.WHITE else Color.BLACK
         tp.textAlign = Paint.Align.CENTER; sp.textAlign = Paint.Align.CENTER
-        val label = text.uppercase()
+        val label = text.uppercase(Locale.forLanguageTag(cfg.tgt.code))
 
         val geom = mask?.let { MaskGeometry.of(it) }
         val cx = geom?.cx ?: box.centerX; val cy = geom?.cy ?: box.centerY
@@ -338,7 +349,7 @@ class RegionRenderer @Inject constructor(
         canvas.save()
         canvas.rotate(angle, cx, cy)
         val baseline = cy - (tp.ascent() + tp.descent()) / 2f
-        if (geom != null && geom.isCurved) {
+        if (!arabic && geom != null && geom.isCurved) {
             val half = tp.measureText(label) / 2f + tp.textSize * 0.3f
             val bend = geom.curvature * half * half
             val path = Path().apply { moveTo(cx - half, baseline + bend); quadTo(cx, baseline - bend, cx + half, baseline + bend) }
@@ -356,6 +367,10 @@ class RegionRenderer @Inject constructor(
     private fun darkOrLight(fg: Int) = if (Raster.lum(fg) < 128) Color.BLACK else Color.WHITE
 
     companion object {
+        /** Arabic target or Arabic-script lettering needs joined-script-safe SFX drawing. */
+        internal fun isArabicSfx(text: String, tgt: Lang): Boolean =
+            tgt == Lang.AR || text.any { it in '\u0600'..'\u06FF' || it in '\u0750'..'\u077F' || it in '\u08A0'..'\u08FF' || it in '\uFB50'..'\uFDFF' || it in '\uFE70'..'\uFEFF' }
+
         /** A balloon found on erased pixels, in page pixels: rectangles text may go in, and its traced outline. */
         internal class BalloonShape(val boxes: List<IntRect>, val outline: List<Pair<Float, Float>>)
 
