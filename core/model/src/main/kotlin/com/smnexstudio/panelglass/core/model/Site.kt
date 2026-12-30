@@ -82,6 +82,14 @@ data class SfxCacheEntry(
 ) {
     companion object {
         fun keyOf(normalized: String, src: Lang, tgt: Lang) = "$normalized|${src.code}|${tgt.code}"
+
+        /**
+         * [keyOf] plus the engine/model/notes/glossary variant that produced the rendering. The shorter key is kept
+         * for compatibility with older callers, but new SFX cache reads and writes use this form so changing the
+         * selected model or the reader's instructions cannot silently reuse another variant's sound effect.
+         */
+        fun keyOf(normalized: String, src: Lang, tgt: Lang, variant: String): String =
+            keyOf(normalized, src, tgt) + "|v2|" + variant
     }
 }
 
@@ -139,6 +147,27 @@ object TranslationNotes {
     const val DEFAULT = "Natural, casual English dialogue. Keep honorifics (-san, -sama, senpai).\n" +
         "Never add a pronoun or object that isn't in the original; if the subject is unclear, rephrase without one.\n" +
         "Short lines that fit a speech bubble."
+
+    /**
+     * The untouched default for one language pair. [DEFAULT] is the historical CJK-to-English wording; sending it
+     * unchanged for English-to-Arabic told the model to write English and keep Japanese honorifics. Other pairs get
+     * the same brevity/faithfulness guidance in terms of their actual target language.
+     */
+    fun defaultFor(src: Lang, tgt: Lang): String = if (src.isCjk && tgt == Lang.EN) {
+        DEFAULT
+    } else {
+        "Natural, casual ${tgt.displayName} dialogue. Preserve forms of address only where they carry meaning.\n" +
+            "Never add a pronoun or object that isn't in the original; if the subject is unclear, rephrase without one.\n" +
+            "Short lines that fit a speech bubble."
+    }
+
+    /**
+     * [notes] with an untouched [DEFAULT] block adapted to [src] -> [tgt]. The block may already have been composed
+     * after character/series notes, so this replaces that exact block wherever it occurs and leaves the reader's own
+     * wording untouched.
+     */
+    fun forPair(notes: String, src: Lang, tgt: Lang): String =
+        if (notes.contains(DEFAULT)) notes.replace(DEFAULT, defaultFor(src, tgt)) else notes
 
     fun compose(entries: List<GlossaryEntry>, series: String, global: String): String {
         val characters = entries.filter { it.pronoun != null && it.source.isNotBlank() }.joinToString("\n") { e ->
