@@ -99,16 +99,21 @@ data class Settings(
     }
 
     /** Resolves per-site overrides onto the global defaults. */
-    fun resolve(site: Site?): TranslateConfig = TranslateConfig(
-        src = site?.sourceLang ?: defaultSourceLang,
-        tgt = site?.targetLang ?: defaultTargetLang,
-        engineId = site?.engineId ?: engineId,
-        sfxMode = sfxMode,
-        freeTextMode = freeTextMode,
-        fontId = readerFontId,
-        patchQuality = patchQuality,
-        contextMode = contextMode,
-        notes = translationNotes,
-        customTimeoutMs = customTimeoutMs,
-    )
+    fun resolve(site: Site?): TranslateConfig {
+        val resolvedEngine = site?.engineId ?: engineId
+        return TranslateConfig(
+            src = site?.sourceLang ?: defaultSourceLang,
+            tgt = site?.targetLang ?: defaultTargetLang,
+            engineId = resolvedEngine,
+            engineModel = modelFor(resolvedEngine),
+            engineEndpoint = if (resolvedEngine == EngineId.CUSTOM) customBaseUrl.trim() else "",
+            sfxMode = sfxMode,
+            freeTextMode = freeTextMode,
+            fontId = readerFontId,
+            patchQuality = patchQuality,
+            contextMode = contextMode,
+            notes = translationNotes,
+            customTimeoutMs = customTimeoutMs,
+        )
+    }
 }
