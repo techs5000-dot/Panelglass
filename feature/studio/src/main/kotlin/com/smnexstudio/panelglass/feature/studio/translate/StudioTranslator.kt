@@ -169,12 +169,11 @@ class StudioTranslator @Inject constructor(
         val s = settings.current()
         (resolver.resolve(s.engineId) as? EngineResolution.Failed)?.let { return Setup.Refused(it.failure) }
         return Setup.Ready(
-            TranslateConfig(
-                src = manga.srcLang, tgt = chapter.language ?: manga.tgtLang, engineId = s.engineId,
-                sfxMode = s.sfxMode, freeTextMode = s.freeTextMode, fontId = s.readerFontId, contextMode = s.contextMode,
+            // Resolve through Settings so model/endpoint and every cache-affecting mode match the reader path.
+            s.resolve(null).copy(
+                src = manga.srcLang, tgt = chapter.language ?: manga.tgtLang,
                 // The manga's own glossary (the "Remember this effect" entries, later).
                 seriesKey = seriesKey(manga.id),
-                notes = s.translationNotes,
             ),
         )
     }
