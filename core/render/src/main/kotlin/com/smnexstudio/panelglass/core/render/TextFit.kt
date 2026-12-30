@@ -36,8 +36,8 @@ internal object TextFit {
     }
 
     /** Whether [text] at the paint's size lays out in [w]×[h] with no word split across lines. */
-    fun fitsAt(text: String, w: Int, h: Int, tp: TextPaint): Boolean =
-        longestWord(text, tp) <= w && layout(text, w, tp).height <= h
+    fun fitsAt(text: String, w: Int, h: Int, tp: TextPaint, rtl: Boolean = false): Boolean =
+        longestWord(text, tp) <= w && layout(text, w, tp, rtl = rtl).height <= h
 
     /** Width of the widest unbreakable run of [text] at the paint's current size. */
     fun longestWord(text: String, tp: TextPaint): Float = RegionRenderer.longestRun(text) { s, e -> tp.measureText(text, s, e) }
@@ -50,6 +50,8 @@ internal object TextFit {
             .setLineSpacing(0f, LINE_SPACING)
             .setIncludePad(false)
             .setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE)
-            .setTextDirection(if (rtl) TextDirectionHeuristics.FIRSTSTRONG_RTL else TextDirectionHeuristics.FIRSTSTRONG_LTR)
+            // The target language, not the first strong character, sets paragraph direction: an Arabic line
+            // opening with a number, Latin name or punctuation is still an RTL paragraph (and vice versa).
+            .setTextDirection(if (rtl) TextDirectionHeuristics.RTL else TextDirectionHeuristics.LTR)
             .build()
 }
