@@ -49,7 +49,14 @@ object CropScalePlan {
  */
 object HighContrast {
     /** ARGB pixels to black (ink) / white; null when the crop is one flat tone (nothing to separate). */
-    fun binarize(argb: IntArray): IntArray? {
+    fun binarize(argb: IntArray): IntArray? = binarize(argb, width = 0, height = 0)
+
+    /**
+     * As [binarize], with the crop's shape. Polarity comes from the border, which is background even in a
+     * tight crop where white lettering covers most pixels; the minority-class rule alone inverted such a
+     * crop back to white-on-black. Without a shape (or with an evenly split border) the minority is ink.
+     */
+    fun binarize(argb: IntArray, width: Int, height: Int): IntArray? {
         if (argb.isEmpty()) return null
         val lum = IntArray(argb.size)
         val hist = IntArray(256)
@@ -60,8 +67,24 @@ object HighContrast {
         }
         val t = otsu(hist, argb.size) ?: return null
         val above = lum.count { it > t }
-        // The ink is whichever side has fewer pixels.
-        val inkBright = above < argb.size - above
+        var inkBright = above < argb.size - above
+        if (width > 1 && height > 1 && width * height == argb.size) {
+            var borderAbove = 0
+            var border = 0
+            for (x in 0 until width) {
+                border += 2
+                if (lum[x] > t) borderAbove++
+                if (lum[(height - 1) * width + x] > t) borderAbove++
+            }
+            for (y in 1 until height - 1) {
+                border += 2
+                if (lum[y * width] > t) borderAbove++
+                if (lum[y * width + width - 1] > t) borderAbove++
+            }
+            // Only a clear border majority decides; lettering touching every edge falls back to minority ink.
+            if (borderAbove >= border * 2 / 3) inkBright = false
+            else if (borderAbove <= border / 3) inkBright = true
+        }
         val black = 0xFF000000.toInt(); val white = 0xFFFFFFFF.toInt()
         return IntArray(argb.size) { i -> if ((lum[i] > t) == inkBright) black else white }
     }
@@ -84,6 +107,39 @@ object HighContrast {
     }
 }
 
+/**
+ * When a crop reading earns the high-contrast second pass, and whether that pass wins. White-on-dark
+ * lettering often reads as a few low-confidence fragments rather than nothing, so "no letters" alone
+ * never triggered the fallback that would have read it.
+ */
+object OcrReadingChoice {
+    const val WEAK_CONFIDENCE = 0.65f
+
+    fun needsContrast(lines: List<TextLine>): Boolean {
+        val letters = lines.sumOf { l -> l.text.count(Char::isLetter) }
+        if (letters == 0) return true
+        val scored = lines.filter { it.confidence > 0f && it.text.any(Char::isLetter) }
+        if (scored.isEmpty()) return false
+        val weighted = scored.sumOf { l -> l.confidence.toDouble() * l.text.count(Char::isLetter) } /
+            scored.sumOf { l -> l.text.count(Char::isLetter) }
+        return weighted < WEAK_CONFIDENCE
+    }
+
+    /** The contrast reading replaces a weak original only when it reads at least as much, no less surely. */
+    fun preferContrast(original: List<TextLine>, contrast: List<TextLine>): Boolean {
+        fun letters(lines: List<TextLine>) = lines.sumOf { l -> l.text.count(Char::isLetter) }
+        fun confidence(lines: List<TextLine>): Float {
+            val scored = lines.filter { it.confidence > 0f && it.text.any(Char::isLetter) }
+            if (scored.isEmpty()) return 0f
+            return (scored.sumOf { l -> l.confidence.toDouble() * l.text.count(Char::isLetter) } /
+                scored.sumOf { l -> l.text.count(Char::isLetter) }).toFloat()
+        }
+        if (letters(contrast) == 0) return false
+        if (letters(original) == 0) return true
+        return letters(contrast) >= letters(original) && confidence(contrast) >= confidence(original)
+    }
+}
+
 /** Rect mapping for the 90° "shadow" passes. Rotation is about the image, sizes given for the upright crop. */
 object RotationGeometry {
     /** A rect in a crop rotated 90° clockwise, back to the upright crop of size [uprightW]×[uprightH]. */
@@ -99,8 +155,9 @@ object RotationGeometry {
  * ML Kit on a container crop. Two things the full-page pass cannot do:
  *
  *  1. the crop is scaled to the size ML Kit reads best ([CropScalePlan]);
- *  2. a crop that reads as nothing is read once more as black ink on white ([HighContrast]): narration in white
- *     or colour on dark art, and outlined or brush lettering, often read only that way;
+ *  2. a crop that reads as nothing, or only as low-confidence fragments, is read once more as black ink on
+ *     white ([HighContrast]): narration in white or colour on dark art, and outlined or brush lettering,
+ *     often read only that way;
  *  3. for Japanese, when the upright reading of a tall crop is weak (nothing, or a scatter of one- and
  *     two-character fragments — the recogniser's failure mode on vertical text), the crop is read again
  *     rotated ±90° so each column becomes a row, and the reading with the most CJK characters wins.
@@ -112,7 +169,9 @@ class MlKitCropRecognizer @Inject constructor(private val mlKit: MlKitTextDetect
     override suspend fun recognize(crop: Bitmap, lang: Lang): List<TextLine> {
         if (crop.width < 2 || crop.height < 2) return emptyList()
         var upright = pass(crop, lang, Rotation.NONE)
-        if (upright.none { l -> l.text.any(Char::isLetter) }) contrastPass(crop, lang)?.let { upright = it }
+        if (OcrReadingChoice.needsContrast(upright)) {
+            contrastPass(crop, lang)?.let { if (OcrReadingChoice.preferContrast(upright, it)) upright = it }
+        }
         if (lang != Lang.JA || !isWeak(upright, crop)) return upright
         val best = listOf(Rotation.CCW, Rotation.CW)
             .map { pass(crop, lang, it) }
@@ -126,7 +185,7 @@ class MlKitCropRecognizer @Inject constructor(private val mlKit: MlKitTextDetect
     private suspend fun contrastPass(crop: Bitmap, lang: Lang): List<TextLine>? {
         val px = IntArray(crop.width * crop.height)
         crop.getPixels(px, 0, crop.width, 0, 0, crop.width, crop.height)
-        val bw = HighContrast.binarize(px) ?: return null
+        val bw = HighContrast.binarize(px, crop.width, crop.height) ?: return null
         val bmp = Bitmap.createBitmap(bw, crop.width, crop.height, Bitmap.Config.ARGB_8888)
         return try {
             pass(bmp, lang, Rotation.NONE).takeIf { lines -> lines.any { l -> l.text.any(Char::isLetter) } }
