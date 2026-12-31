@@ -490,7 +490,8 @@ object LocalPrompt {
             "This is a comic sound effect; reply with a short ${req.tgt.displayName} onomatopoeia."
         else "This is comic dialogue or a caption; translate it completely and naturally, keeping every clause, " +
             "negation, number and name. Proper names are names, not meanings: write them in ${req.tgt.displayName} " +
-            "script by sound, same spelling every time, and use glossary renderings exactly." +
+            "script by sound, same spelling every time, never translate what a name means, " +
+            "and use glossary renderings exactly." +
             if (req.tgt == Lang.AR) " Use Arabic punctuation (، ؟ ؛)." else ""
         val glossary = if (req.glossary.isEmpty()) "" else "\nGlossary: " + PromptParts.glossaryInline(req.glossary)
         val effectiveNotes = TranslationNotes.forPair(req.notes, req.src, req.tgt)

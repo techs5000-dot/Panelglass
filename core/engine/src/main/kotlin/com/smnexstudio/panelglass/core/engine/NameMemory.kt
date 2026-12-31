@@ -177,7 +177,9 @@ object NameMemory {
         if (w.isEmpty()) return raw
         if ('-' in w) return w.split('-').joinToString("-") { word(it) }
         w = w.replace("'", "")
-        // Silent final e after a consonant (Morse, Hayes keeps its s): drop it, keep the rest.
+        // A final s after a voiced sound is z (Simmons, Hayes); after a silent e it stays s (Morse).
+        val voicedFinalS = w.endsWith('s') && w.length > 1 && w[w.length - 2] in "nmrlyaeiou"
+        // Silent final e after a consonant (Morse): drop it, keep the rest.
         if (w.length > 3 && w.endsWith('e') && w[w.length - 2] !in "aeiou") w = w.dropLast(1)
         val out = StringBuilder()
         var i = 0
@@ -225,6 +227,7 @@ object NameMemory {
                 rest.startsWith("eu") -> "يو" to 2
                 rest.startsWith("ue") -> "و" to 2
                 rest.startsWith("er") && i + 2 == w.length -> "ر" to 2
+                w[i] == 's' && i == w.length - 1 && voicedFinalS -> "ز" to 1
                 else -> single(w, i)
             }
             out.append(arabic)
