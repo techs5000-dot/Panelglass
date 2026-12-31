@@ -95,9 +95,23 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
+      - name: Restore debug keystore
+        env:
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.PANELGLASS_DEBUG_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
+            printf '%s' "$DEBUG_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/debug.keystore"
+            echo "PANELGLASS_DEBUG_KEYSTORE_FILE=$RUNNER_TEMP/debug.keystore" >> "$GITHUB_ENV"
+          fi
+
       - name: Debug build
         if: steps.tests.outcome == 'success'
+        env:
+          PANELGLASS_DEBUG_KEYSTORE_PASSWORD: ${{ secrets.PANELGLASS_DEBUG_KEYSTORE_PASSWORD }}
+          PANELGLASS_DEBUG_KEY_ALIAS: ${{ secrets.PANELGLASS_DEBUG_KEY_ALIAS }}
+          PANELGLASS_DEBUG_KEY_PASSWORD: ${{ secrets.PANELGLASS_DEBUG_KEY_PASSWORD }}
         run: ./gradlew assembleDebug --no-configuration-cache
+
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
