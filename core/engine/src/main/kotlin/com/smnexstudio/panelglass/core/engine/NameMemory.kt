@@ -187,7 +187,9 @@ object NameMemory {
     private fun correctArabicNearMiss(text: String, rendering: String): String {
         val r = rendering.trim()
         if (r.isEmpty() || r.any { it.isWhitespace() }) return text
-        return Regex("""(?<![\u0600-\u06FF])""" + Regex.escape(r) + """[\u0600-\u06FF]{1,2}(?![\u0600-\u06FF])""")
+        // Arabic letters only: the block's punctuation (، ؟ ؛) after a name is not a stray letter.
+        val letter = """[\u0621-\u064A\u066E-\u06D3]"""
+        return Regex("""(?<!$letter)""" + Regex.escape(r) + """$letter{1,2}(?!$letter)""")
             .replace(text, Regex.escapeReplacement(r))
     }
 
