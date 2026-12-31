@@ -123,7 +123,10 @@ class RegionRenderer @Inject constructor(
         val widened = if (balloon == null && region.vertical && region.kind != RegionKind.SFX) legibleBox(region, text, cfg, page.width, page.height, avoid) else null
         if (widened != null) cropRect = cropRect.union(widened.inflate(pad)).clamp(page.width, page.height)
         // Should the eraser refuse, the fallback is a mask over the source text's own footprint.
-        val maskBox = (widened?.let { region.bbox.union(it) } ?: region.bbox).inflate(MASK_PAD).clamp(page.width, page.height)
+        // The pad grows with the lettering: a fixed 2 px left caption glyph edges (and the second
+        // line of a tight two-line label) showing beside the Arabic as English residue.
+        val maskPad = max(MASK_PAD, (region.fontSizePx * MASK_PAD_OF_GLYPH).toInt())
+        val maskBox = (widened?.let { region.bbox.union(it) } ?: region.bbox).inflate(maskPad).clamp(page.width, page.height)
 
         val crop = page.crop(cropRect)
         val wantErase = when (region.kind) {
@@ -162,6 +165,11 @@ class RegionRenderer @Inject constructor(
             // The translation takes the source text's place, at whatever size fits there: the art around it is untouched.
             if (panel) drawMask(canvas, maskBox.offset(-cropRect.left, -cropRect.top), region)
             val outline = !erased && !panel
+            // Erasing can flip the ground under the lettering (white caption ink on dark art,
+            // halo-filled light): the source ink colour then vanishes on its own cleaned patch,
+            // which read as an empty strip. Letter in whichever of the source ink, black or
+            // white actually contrasts with the erased pixels inside the text box.
+            val erasedInk = if (erased) inkOnErased(raster, region.bbox.offset(-cropRect.left, -cropRect.top), region.fgColor) else null
             when (region.kind) {
                 RegionKind.ENCLOSED, RegionKind.CAPTION -> {
                     val clip = if (shaped != null) shape?.outline?.takeIf { it.size >= 3 }?.let { pts ->
@@ -171,13 +179,13 @@ class RegionRenderer @Inject constructor(
                         }
                     } else null
                     if (clip != null) { canvas.save(); canvas.clipPath(clip) }
-                    drawFitted(canvas, local, text, region, cfg, outline = outline, onPanel = panel, debug = debug)
+                    drawFitted(canvas, local, text, region, cfg, outline = outline, onPanel = panel, inkOverride = erasedInk, debug = debug)
                     if (clip != null) canvas.restore()
                 }
-                RegionKind.FREE -> drawFitted(canvas, local, text, region, cfg, outline = outline, onPanel = panel, debug = debug)
+                RegionKind.FREE -> drawFitted(canvas, local, text, region, cfg, outline = outline, onPanel = panel, inkOverride = erasedInk, debug = debug)
                 RegionKind.IN_SCENE -> {
                     canvas.save(); canvas.rotate(region.angle, local.centerX, local.centerY)
-                    drawFitted(canvas, local, text, region, cfg, outline = outline, onPanel = panel, debug = debug); canvas.restore()
+                    drawFitted(canvas, local, text, region, cfg, outline = outline, onPanel = panel, inkOverride = erasedInk, debug = debug); canvas.restore()
                 }
                 RegionKind.SFX -> drawSfx(canvas, local, text, region, erase?.glyphMask, cfg)
             }
@@ -212,13 +220,30 @@ class RegionRenderer @Inject constructor(
         canvas.drawRoundRect(android.graphics.RectF(box.left.toFloat(), box.top.toFloat(), box.right.toFloat(), box.bottom.toFloat()), r, r, p.fill)
     }
 
-    private fun maskColor(region: TextRegion): Int = when (region.kind) {
-        RegionKind.ENCLOSED, RegionKind.CAPTION -> region.bgColor or 0xFF000000.toInt()
-        else -> Color.WHITE
-    }
+    // The mask takes the colour the lettering sat on, free text included: a plain white panel on
+    // coloured art read as a blank strip, and white caption ink on it vanished. panelInk then
+    // keeps the translation readable on whatever colour that is.
+    private fun maskColor(region: TextRegion): Int = region.bgColor or 0xFF000000.toInt()
 
     /** Ink that reads on the mask: the region's own when it contrasts, else black on a light mask, white on a dark one. */
     private fun panelInk(region: TextRegion): Int = panelInk(region.fgColor, maskColor(region))
+
+    /** [fg] when it contrasts with the erased ground inside [box] (crop-local), else black/white. */
+    private fun inkOnErased(raster: Raster, box: IntRect, fg: Int): Int {
+        val local = box.clamp(raster.width, raster.height)
+        if (local.isEmpty) return fg
+        var sum = 0L; var n = 0
+        val step = max(1, min(local.width, local.height) / 24)
+        var y = local.top
+        while (y < local.bottom) {
+            var x = local.left
+            while (x < local.right) { sum += Raster.lum(raster[x, y]); n++; x += step }
+            y += step
+        }
+        if (n == 0) return fg
+        val ground = (sum / n).toInt()
+        return if (abs(Raster.lum(fg) - ground) >= 100) fg else if (ground < 128) Color.WHITE else Color.BLACK
+    }
 
     /** The size [drawFitted] letters [text] at in [box]. */
     private fun fittedSize(box: IntRect, text: String, region: TextRegion, cfg: TranslateConfig): Float {
@@ -241,11 +266,11 @@ class RegionRenderer @Inject constructor(
         return TextFit.fitsAt(text, inner.width.coerceAtLeast(8), inner.height.coerceAtLeast(8), tp, rtl = cfg.tgt == Lang.AR)
     }
 
-    private fun drawFitted(canvas: Canvas, box: IntRect, text: String, region: TextRegion, cfg: TranslateConfig, outline: Boolean, onPanel: Boolean = false, debug: ((String) -> Unit)? = null) {
+    private fun drawFitted(canvas: Canvas, box: IntRect, text: String, region: TextRegion, cfg: TranslateConfig, outline: Boolean, onPanel: Boolean = false, inkOverride: Int? = null, debug: ((String) -> Unit)? = null) {
         val p = paints.get()!!
         val tp = p.text
         tp.typeface = StudioFonts.typeface(cfg.fontId, cfg.tgt, bold = false, italic = false)
-        tp.color = when { onPanel -> panelInk(region); outline -> darkOrLight(region.fgColor); else -> region.fgColor }
+        tp.color = when { onPanel -> panelInk(region); inkOverride != null -> inkOverride; outline -> darkOrLight(region.fgColor); else -> region.fgColor }
         val inset = max(1, (min(box.width, box.height) * 0.04f).toInt())
         val inner = box.inflate(-inset)
         // Latin lettering reads smaller than kanji of the same em; allow the fit to grow past the source size.
@@ -440,6 +465,8 @@ class RegionRenderer @Inject constructor(
         const val LINE_SPACING = TextFit.LINE_SPACING
         /** Pixels the mask extends past the source text box, to cover anti-aliased edges. */
         const val MASK_PAD = 2
+        /** Mask padding as a fraction of the source glyph size, so caption edges stay covered. */
+        const val MASK_PAD_OF_GLYPH = 0.35f
         /** Fraction of a balloon's short side kept clear inside its box: balloons are round, boxes are not. */
         const val BALLOON_INSET = 0.14f
         /** Widest the balloon layout may get, as a multiple of the source text box (vertical Japanese is narrow). */

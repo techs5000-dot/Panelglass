@@ -60,9 +60,15 @@ object NameMemory {
         fun add(source: String) {
             val clean = source.trim().trim('.', ',', '(', ')').trim()
             if (clean.isEmpty() || out.size >= MAX_PER_PAGE) return
-            if (!known.add(clean.uppercase())) return
-            val target = if (ACRONYM.matches(clean)) clean else transliterate(clean)
-            if (target.isNotBlank()) out += Detected(clean, target)
+            // A dotted acronym is one name however the page punctuates it ("S.H.I.E.L.D.",
+            // "S.H.I.E.L.D", "SHIELD"): remember it under one canonical spelling, rendered by
+            // sound once, so later pages cannot re-decide it ("شيلدو" one page, "شيلد" the next).
+            val acronym = acronymLetters(clean)
+            val canonical = if (acronym != null) acronym.joinToString(".") + "." else clean
+            if (!known.add(canonical.uppercase())) return
+            if (acronym != null) known.add(acronym.joinToString("").uppercase())
+            val target = if (acronym != null) transliterate(acronym.joinToString("")) else transliterate(clean)
+            if (target.isNotBlank()) out += Detected(canonical, target)
         }
         for ((text, kind) in items) {
             if (kind == RegionKind.SFX) continue
@@ -125,12 +131,17 @@ object NameMemory {
         var out = output
         val entries = glossary.entries.sortedByDescending { it.key.length }
         for ((term, rendering) in entries) {
-            if (term.isBlank() || rendering.isBlank() || rendering in out) continue
+            if (term.isBlank() || rendering.isBlank()) continue
             val words = term.trim().split(Regex("\\s+"))
             // The page may use only the surname ("…ON ME, MAY...") for a remembered full name.
             val mentioned = containsTerm(source, term) ||
                 (words.size > 1 && words.last().length >= 3 && containsTerm(source, words.last()))
             if (!mentioned) continue
+            // The exact remembered spelling already standing alone needs nothing; the same
+            // spelling with stray Arabic letters glued on ("شيلدو" for "شيلد") is a near-miss
+            // the model invented, and the remembered spelling replaces the whole token.
+            out = correctArabicNearMiss(out, rendering)
+            if (rendering in out) continue
             out = replaceTerm(out, term, rendering)
             // "Melinda May" remembered, but the model wrote only "May": the surname alone is the name.
             if (words.size > 1) {
@@ -144,13 +155,41 @@ object NameMemory {
         return out
     }
 
+    /** The letters of a dotted acronym ("S.H.I.E.L.D." → S,H,I,E,L,D), or null for anything else. */
+    private fun acronymLetters(term: String): List<String>? {
+        val t = term.trim()
+        if (!Regex("""(?:[A-Za-z]\.){2,}[A-Za-z]?\.?""").matches(t)) return null
+        return t.filter { it.isLetter() }.map { it.uppercase() }
+    }
+
+    /**
+     * A pattern matching [term] as the page may write it: a dotted acronym with or without its
+     * dots ("S.H.I.E.L.D.", "S.H.I.E.L.D", "SHIELD"), any other term literally.
+     */
+    private fun termPattern(term: String): String {
+        val letters = acronymLetters(term)
+        return if (letters != null) letters.joinToString("""\.?""") + """\.?"""
+        else Regex.escape(term.trim())
+    }
+
     private fun containsTerm(text: String, term: String): Boolean =
-        Regex("""(?<![A-Za-z])""" + Regex.escape(term.trim()) + """(?![A-Za-z])""", RegexOption.IGNORE_CASE)
+        Regex("""(?<![A-Za-z])""" + termPattern(term) + """(?![A-Za-z])""", RegexOption.IGNORE_CASE)
             .containsMatchIn(text)
 
     private fun replaceTerm(text: String, term: String, rendering: String): String =
-        Regex("""(?<![A-Za-z])""" + Regex.escape(term.trim()) + """(?:'s)?(?![A-Za-z])""", RegexOption.IGNORE_CASE)
+        Regex("""(?<![A-Za-z])""" + termPattern(term) + """(?:'s)?(?![A-Za-z])""", RegexOption.IGNORE_CASE)
             .replace(text, Regex.escapeReplacement(rendering))
+
+    /**
+     * [rendering] with 1–2 stray Arabic letters glued to its end ("شيلدو") replaced by the exact
+     * remembered spelling. A longer tail is a different word that merely starts alike, left alone.
+     */
+    private fun correctArabicNearMiss(text: String, rendering: String): String {
+        val r = rendering.trim()
+        if (r.isEmpty() || r.any { it.isWhitespace() }) return text
+        return Regex("""(?<![\u0600-\u06FF])""" + Regex.escape(r) + """[\u0600-\u06FF]{1,2}(?![\u0600-\u06FF])""")
+            .replace(text, Regex.escapeReplacement(r))
+    }
 
     /**
      * Arabic punctuation inside Arabic text: ؟ ، ؛ instead of ? , ;, and no space before closing

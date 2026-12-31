@@ -42,7 +42,7 @@ class NameMemoryTest {
         assertEquals("جيما سيمونز", learned["JEMMA SIMMONS"])
         assertEquals("هينري هايز", learned["HENRY HAYES"])
         // A dotted acronym is remembered by sound too, so it letters as Arabic like every name.
-        assertEquals("شيلد", learned["S.H.I.E.L.D"])
+        assertEquals("شيلد", learned["S.H.I.E.L.D."])
         assertTrue(learned.keys.any { it.contains("PERICLES") }, learned.toString())
         assertTrue(learned.keys.any { it.contains("STAMFORD") }, learned.toString())
     }
@@ -92,6 +92,23 @@ class NameMemoryTest {
         // Already remembered spelling: untouched. No glossary term in the source: untouched.
         assertEquals("موكينغبيرد هنا", NameMemory.enforce("MOCKINGBIRD IS HERE", "موكينغبيرد هنا", glossary))
         assertEquals("May flowers", NameMemory.enforce("FLOWERS", "May flowers", glossary))
+    }
+
+    @Test
+    fun acronymSpellingIsOneNameHoweverThePagePunctuatesIt() {
+        // Learned once under the canonical dotted spelling; the undotted form is the same name.
+        val learned = NameMemory.detect(
+            listOf("S.H.I.E.L.D AGENT MELINDA MAY." to RegionKind.FREE),
+            mapOf("S.H.I.E.L.D." to "شيلد"),
+        ).map { it.source }
+        assertTrue(learned.none { it.contains("S.H.I.E.L.D") || it == "SHIELD" }, learned.toString())
+        val glossary = mapOf("S.H.I.E.L.D." to "شيلد")
+        // Latin left by the model, dotted or not, becomes the remembered spelling.
+        assertEquals("عميلة شيلد، ميليندا ماي", NameMemory.enforce("S.H.I.E.L.D. AGENT MELINDA MAY.", "عميلة SHIELD، ميليندا ماي", glossary))
+        assertEquals("عميلة شيلد", NameMemory.enforce("SHIELD AGENT", "عميلة S.H.I.E.L.D", glossary))
+        // A near-miss Arabic spelling the model invented is corrected to the remembered one.
+        assertEquals("شيلد، العميلة ميليندا ماي", NameMemory.enforce("S.H.I.E.L.D. AGENT MELINDA MAY.", "شيلدو، العميلة ميليندا ماي", glossary))
+        assertEquals("شيلد هنا", NameMemory.enforce("S.H.I.E.L.D. IS HERE", "شيلد هنا", glossary))
     }
 
     @Test
