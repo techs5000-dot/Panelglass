@@ -101,7 +101,7 @@ class RegionRenderer @Inject constructor(
         val sharedContainer = region.container != null && avoid.any { it == region.container }
         val usableContainer = region.container?.takeIf {
             !sharedContainer && it.width <= region.bbox.width * BALLOON_MAX_WIDTH_X &&
-                it.height <= region.bbox.height * BALLOON_MAX_WIDTH_X
+                it.height <= region.bbox.height * BALLOON_MAX_HEIGHT_X
         }
         // Balloon text lays out in the balloon, inset so it stays off the outline and out of the tail corners.
         val balloon = usableContainer?.takeIf { region.kind == RegionKind.ENCLOSED && it.width > region.bbox.width }
@@ -492,6 +492,8 @@ class RegionRenderer @Inject constructor(
         const val BALLOON_INSET = 0.14f
         /** Widest the balloon layout may get, as a multiple of the source text box (vertical Japanese is narrow). */
         const val BALLOON_MAX_WIDTH_X = 3.5f
+        /** Tallest a balloon may be against its text box before it is a panel, not a balloon. */
+        const val BALLOON_MAX_HEIGHT_X = 6f
         /** A vertical column widens rather than letter the translation below this fraction of the source glyph size (nor [MIN_LEGIBLE_PX]). */
         const val MIN_LEGIBLE_OF_SOURCE = 0.55f
         const val MIN_LEGIBLE_PX = 12f
