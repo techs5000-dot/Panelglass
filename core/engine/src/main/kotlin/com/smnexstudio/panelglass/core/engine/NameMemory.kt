@@ -1,0 +1,270 @@
+package com.smnexstudio.panelglass.core.engine
+
+import com.smnexstudio.panelglass.core.model.RegionKind
+
+/**
+ * A series' name memory for English-to-Arabic comics.
+ *
+ * The per-series glossary already existed, but nothing filled it: a character introduced in a caption
+ * ("BOBBI MORSE (A.K.A. MOCKINGBIRD).") was re-decided by the model on every page, and codenames were
+ * sometimes translated by meaning (Mockingbird as a bird) instead of kept as names. This object
+ * detects the high-confidence name introductions comic lettering actually uses, renders each name in
+ * Arabic script by sound once, and the pipeline saves it into the series glossary so every later page
+ * is told the same spelling. Entries stay ordinary glossary rows: the reader can edit or delete them.
+ *
+ * Detection is deliberately narrow. Comic lettering is all-caps, so capitalisation says nothing;
+ * only caption/label shapes and explicit introductions (A.K.A., Agent, Dr., …) count. Ordinary
+ * sentences, and phrases built from common words ("DEPARTMENT OF DEFENSE"), are left to translation.
+ */
+object NameMemory {
+    /** One detected name and the Arabic spelling it is remembered by. */
+    data class Detected(val source: String, val target: String)
+
+    /** Most names learned from one page; a cast list is long, a page of dialogue is not a cast list. */
+    const val MAX_PER_PAGE = 16
+
+    private val TITLES = setOf(
+        "AGENT", "DR", "DOCTOR", "MR", "MRS", "MISS", "MS", "CAPTAIN", "COLONEL", "GENERAL",
+        "SERGEANT", "OFFICER", "DETECTIVE", "PROFESSOR", "PRESIDENT", "SENATOR", "PRINCE",
+        "PRINCESS", "KING", "QUEEN", "LORD", "LADY", "SIR", "MADAM",
+    )
+
+    /** Words that make a short caption a phrase to translate, not a name to remember. */
+    private val COMMON = setOf(
+        "THE", "AND", "OR", "OF", "TO", "IN", "ON", "AT", "FOR", "WITH", "FROM", "BUT", "NOT",
+        "YOU", "YOUR", "HE", "SHE", "THEY", "WE", "IT", "IS", "ARE", "WAS", "WERE", "BE", "BEEN",
+        "HAVE", "HAS", "HAD", "DO", "DOES", "DID", "WILL", "WOULD", "CAN", "COULD", "SHOULD",
+        "MUST", "SHALL", "THIS", "THAT", "THERE", "HERE", "WHAT", "WHEN", "WHERE", "WHO", "WHY",
+        "HOW", "ALL", "ANY", "NO", "YES", "NOW", "THEN", "LATER", "MEANWHILE", "ELSEWHERE",
+        "DEPARTMENT", "DEFENSE", "DEFENCE", "MINISTRY", "BUREAU", "OFFICE", "HEADQUARTERS",
+        "TEAM", "TEAMS", "GROUND", "ADVISED", "WARNING", "DANGER", "SECRET", "BASE", "CITY",
+        "TOWN", "STREET", "ROAD", "BUILDING", "ROOM", "DOOR", "NIGHT", "DAY", "MORNING",
+        "EVENING", "TODAY", "TOMORROW", "YESTERDAY", "YEAR", "YEARS", "TIME", "WAY", "THING",
+        "THINGS", "MAN", "WOMAN", "BOY", "GIRL", "PEOPLE", "WORLD", "EARTH", "HOME", "HOUSE",
+        "BACK", "OUT", "UP", "DOWN", "OVER", "UNDER", "AGAIN", "STILL", "JUST", "ONLY", "EVEN",
+        "VERY", "TOO", "MUCH", "MANY", "MORE", "MOST", "OTHER", "ANOTHER", "SAME", "FIRST",
+        "LAST", "NEW", "OLD", "GOOD", "BAD", "BIG", "SMALL", "LONG", "SHORT", "HIGH", "LOW",
+    )
+
+    private val TOKEN = Regex("""[A-Za-z]+(?:\.[A-Za-z]+)*\.?|[A-Za-z]+(?:['-][A-Za-z]+)*""")
+    private val ACRONYM = Regex("""(?:[A-Za-z]\.){2,}""")
+
+    /**
+     * Names introduced by [items] (source text + kind, in reading order) that [existing] does not
+     * already remember, in first-seen order, at most [MAX_PER_PAGE]. [existing] keys are compared
+     * case-insensitively; a remembered name is never re-learned or overwritten.
+     */
+    fun detect(items: List<Pair<String, RegionKind>>, existing: Map<String, String>): List<Detected> {
+        val known = existing.keys.map { it.trim().uppercase() }.toMutableSet()
+        val out = ArrayList<Detected>()
+        fun add(source: String) {
+            val clean = source.trim().trim('.', ',', '(', ')').trim()
+            if (clean.isEmpty() || out.size >= MAX_PER_PAGE) return
+            if (!known.add(clean.uppercase())) return
+            val target = if (ACRONYM.matches(clean)) clean else transliterate(clean)
+            if (target.isNotBlank()) out += Detected(clean, target)
+        }
+        for ((text, kind) in items) {
+            if (kind == RegionKind.SFX) continue
+            val tokens = TOKEN.findAll(text).map { it.value }.toList()
+            if (tokens.isEmpty()) continue
+            val upper = tokens.map { it.trimEnd('.').uppercase() }
+            for ((i, tok) in upper.withIndex()) {
+                when {
+                    // "BOBBI MORSE (A.K.A. MOCKINGBIRD)." — the alias is a name, never a meaning.
+                    tok == "A.K.A" || tok == "AKA" -> nameAfter(upper, i + 1)?.let(::add)
+                    // "S.H.I.E.L.D. AGENT MELINDA MAY." / "DR. STRANGE" — title, then the name.
+                    tok in TITLES -> nameAfter(upper, i + 1)?.let(::add)
+                    // A dotted acronym is an organisation's name; keep it exactly, every page.
+                    ACRONYM.matches(tokens[i]) -> add(tokens[i].trimEnd('.'))
+                }
+            }
+            // A short caption/free label of name-like words only: "LEO FITZ.", "BATTLECARRIER
+            // PERICLES.", "STAMFORD, CONNECTICUT." A label holding a common word is a phrase.
+            if (kind == RegionKind.CAPTION || kind == RegionKind.FREE || kind == RegionKind.IN_SCENE) {
+                val words = upper.filter { it != "A.K.A" && it != "AKA" }
+                val label = text.trim().trimEnd('.', ')').trim()
+                val sentenceLike = label.any { it in "?!;:" } || label.contains("...")
+                if (!sentenceLike && words.size in 1..4 && words.none { it in COMMON || it in TITLES } &&
+                    words.all { it.length >= 2 || ACRONYM.matches(it) }
+                ) {
+                    // "(A.K.A. X)" was handled above; the label before it is the person's name.
+                    // A trailing credential ("JEMMA SIMMONS, PHD.") is not part of the name.
+                    val before = label.substringBefore('(').trim().trimEnd(',').trim()
+                        .replace(Regex(""",?\s+(PHD|MD|DDS|ESQ|JR|SR|II|III|IV)$""", RegexOption.IGNORE_CASE), "")
+                        .trim().trimEnd(',').trim()
+                    if (before.isNotEmpty() && TOKEN.findAll(before).count() in 1..4) add(before)
+                }
+            }
+        }
+        return out
+    }
+
+    /** The 1–3 name tokens starting at [from], stopping at a common word, title or acronym. */
+    private fun nameAfter(upper: List<String>, from: Int): String? {
+        val parts = ArrayList<String>()
+        for (i in from until minOf(upper.size, from + 3)) {
+            val tok = upper[i]
+            if (tok in COMMON || tok in TITLES || tok == "A.K.A" || tok == "AKA") break
+            if (tok.length < 2 && !ACRONYM.matches(tok)) break
+            parts += tok
+            // A two-word personal name is the norm; a third word only for a short middle name.
+            if (parts.size == 2 && (i + 1 >= upper.size || upper[i + 1].length > 1)) break
+        }
+        return parts.takeIf { it.isNotEmpty() }?.joinToString(" ")
+    }
+
+    /**
+     * [output] with every remembered name the model left in Latin script replaced by its remembered
+     * Arabic spelling. A name the model rendered some other way (by meaning) cannot be located in
+     * the output reliably, so it is left alone — the prompt rule is what prevents that; this pass
+     * only guarantees the Latin form never survives next to Arabic lettering.
+     */
+    fun enforce(source: String, output: String, glossary: Map<String, String>): String {
+        if (glossary.isEmpty() || output.isBlank()) return output
+        var out = output
+        val entries = glossary.entries.sortedByDescending { it.key.length }
+        for ((term, rendering) in entries) {
+            if (term.isBlank() || rendering.isBlank() || rendering in out) continue
+            val words = term.trim().split(Regex("\\s+"))
+            // The page may use only the surname ("…ON ME, MAY...") for a remembered full name.
+            val mentioned = containsTerm(source, term) ||
+                (words.size > 1 && words.last().length >= 3 && containsTerm(source, words.last()))
+            if (!mentioned) continue
+            out = replaceTerm(out, term, rendering)
+            // "Melinda May" remembered, but the model wrote only "May": the surname alone is the name.
+            if (words.size > 1) {
+                val last = words.last()
+                if (last.length >= 3 && last.uppercase() !in COMMON) {
+                    val part = rendering.trim().split(Regex("\\s+")).lastOrNull()
+                    if (!part.isNullOrBlank() && part !in out) out = replaceTerm(out, last, part)
+                }
+            }
+        }
+        return out
+    }
+
+    private fun containsTerm(text: String, term: String): Boolean =
+        Regex("""(?<![A-Za-z])""" + Regex.escape(term.trim()) + """(?![A-Za-z])""", RegexOption.IGNORE_CASE)
+            .containsMatchIn(text)
+
+    private fun replaceTerm(text: String, term: String, rendering: String): String =
+        Regex("""(?<![A-Za-z])""" + Regex.escape(term.trim()) + """(?:'s)?(?![A-Za-z])""", RegexOption.IGNORE_CASE)
+            .replace(text, Regex.escapeReplacement(rendering))
+
+    /**
+     * Arabic punctuation inside Arabic text: ؟ ، ؛ instead of ? , ;, and no space before closing
+     * punctuation. Latin-only lines (a kept acronym, a sound effect) are untouched.
+     */
+    fun arabicPunctuation(text: String): String {
+        if (text.none { it in '\u0600'..'\u06FF' }) return text
+        var out = text.replace('?', '؟').replace(';', '؛')
+        out = Regex("""(?<=[\u0600-\u06FF])\s*,\s*""").replace(out, "، ")
+        out = Regex("""\s+([،؟؛.!…:])""").replace(out, "$1")
+        return out.trim()
+    }
+
+    /**
+     * An English name written in Arabic script by sound: Fitz → فيتز, Mockingbird → موكينغبيرد,
+     * Coulson → كولسون. Rule-based and deliberately conservative — it only has to be one stable
+     * spelling the reader can recognise and edit in the glossary, not a perfect pronunciation.
+     */
+    fun transliterate(name: String): String =
+        name.trim().split(Regex("\\s+")).joinToString(" ") { word(it) }
+
+    private fun word(raw: String): String {
+        var w = raw.lowercase().filter { it.isLetter() || it == '-' || it == '\'' }
+        if (w.isEmpty()) return raw
+        if ('-' in w) return w.split('-').joinToString("-") { word(it) }
+        w = w.replace("'", "")
+        // Silent final e after a consonant (Morse, Hayes keeps its s): drop it, keep the rest.
+        if (w.length > 3 && w.endsWith('e') && w[w.length - 2] !in "aeiou") w = w.dropLast(1)
+        val out = StringBuilder()
+        var i = 0
+        while (i < w.length) {
+            // A doubled consonant is one sound (Simmons, Bobbi, Battlecarrier).
+            if (i > 0 && w[i] == w[i - 1] && w[i] !in "aeiou") { i++; continue }
+            // A medial e in a closed syllable is barely heard (Battlecarrier, Connecticut); the
+            // first syllable keeps it (Melinda, Pericles), and after a vowel sound it is silent (Hayes).
+            if (w[i] == 'e' && i > 1 && w[i - 1] !in "aeiou" && (w.getOrNull(i + 1)?.let { it !in "aeiou" } == true)) { i++; continue }
+            if (w[i] == 'e' && i > 0 && w[i - 1] == 'y') { i++; continue }
+            val rest = w.substring(i)
+            val (arabic, used) = when {
+                rest.startsWith("tch") -> "تش" to 3
+                rest.startsWith("sch") -> "ش" to 3
+                rest.startsWith("igh") -> "اي" to 3
+                rest.startsWith("ough") -> "و" to 4
+                rest.startsWith("augh") -> "و" to 4
+                rest.startsWith("tion") -> "شن" to 4
+                rest.startsWith("sion") -> "جن" to 4
+                rest.startsWith("ch") -> "تش" to 2
+                rest.startsWith("sh") -> "ش" to 2
+                rest.startsWith("ph") -> "ف" to 2
+                rest.startsWith("th") -> "ث" to 2
+                rest.startsWith("ck") -> "ك" to 2
+                rest.startsWith("qu") -> "كو" to 2
+                rest.startsWith("wh") -> "و" to 2
+                rest.startsWith("wr") -> "ر" to 2
+                rest.startsWith("kn") && i == 0 -> "ن" to 2
+                rest.startsWith("gn") && i == 0 -> "ن" to 2
+                rest.startsWith("ng") -> "نغ" to 2
+                rest.startsWith("oo") -> "و" to 2
+                rest.startsWith("ou") && rest.getOrNull(2) in listOf('l', 'r') -> "و" to 2
+                rest.startsWith("ou") -> "او" to 2
+                rest.startsWith("ow") -> "او" to 2
+                rest.startsWith("ea") -> "ي" to 2
+                rest.startsWith("ee") -> "ي" to 2
+                rest.startsWith("ei") -> "ي" to 2
+                rest.startsWith("ie") -> "ي" to 2
+                rest.startsWith("ai") -> "اي" to 2
+                rest.startsWith("ay") -> "اي" to 2
+                rest.startsWith("ey") -> "ي" to 2
+                rest.startsWith("oa") -> "و" to 2
+                rest.startsWith("au") -> "و" to 2
+                rest.startsWith("aw") -> "و" to 2
+                rest.startsWith("eu") -> "يو" to 2
+                rest.startsWith("ue") -> "و" to 2
+                rest.startsWith("er") && i + 2 == w.length -> "ر" to 2
+                else -> single(w, i)
+            }
+            out.append(arabic)
+            i += used
+        }
+        return out.toString()
+    }
+
+    /** One letter by sound, with the vowels a name needs to stay readable. */
+    private fun single(w: String, i: Int): Pair<String, Int> {
+        val c = w[i]
+        val next = w.getOrNull(i + 1)
+        return when (c) {
+            'a' -> (if (i == 0) "ا" else "ا") to 1
+            'b' -> "ب" to 1
+            'c' -> (if (next in listOf('e', 'i', 'y')) "س" else "ك") to 1
+            'd' -> "د" to 1
+            'e' -> "ي" to 1
+            'f' -> "ف" to 1
+            'g' -> (if (next in listOf('e', 'i', 'y')) "ج" else "غ") to 1
+            'h' -> "ه" to 1
+            'i' -> "ي" to 1
+            'j' -> "ج" to 1
+            'k' -> "ك" to 1
+            'l' -> "ل" to 1
+            'm' -> "م" to 1
+            'n' -> "ن" to 1
+            'o' -> "و" to 1
+            'p' -> "ب" to 1
+            'q' -> "ك" to 1
+            'r' -> "ر" to 1
+            's' -> "س" to 1
+            't' -> "ت" to 1
+            'u' -> "و" to 1
+            'v' -> "ف" to 1
+            'w' -> "و" to 1
+            'x' -> "كس" to 1
+            'y' -> (if (i == w.length - 1) "ي" else "ي") to 1
+            'z' -> "ز" to 1
+            else -> "" to 1
+        }
+    }
+}

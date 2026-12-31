@@ -7,6 +7,7 @@ import com.smnexstudio.panelglass.core.data.cache.PatchCache
 import com.smnexstudio.panelglass.core.data.repo.GlossaryRepository
 import com.smnexstudio.panelglass.core.engine.BatchingTranslator
 import com.smnexstudio.panelglass.core.engine.EngineRegistry
+import com.smnexstudio.panelglass.core.engine.NameMemory
 import com.smnexstudio.panelglass.core.engine.PromptParts
 import com.smnexstudio.panelglass.core.engine.TranslateJob
 import com.smnexstudio.panelglass.core.model.ContextPair
@@ -14,6 +15,7 @@ import com.smnexstudio.panelglass.core.model.EngineException
 import com.smnexstudio.panelglass.core.model.EngineFailure
 import com.smnexstudio.panelglass.core.model.TranslationCacheIdentity
 import com.smnexstudio.panelglass.core.model.EngineId
+import com.smnexstudio.panelglass.core.model.GlossaryEntry
 import com.smnexstudio.panelglass.core.model.ImageSource
 import com.smnexstudio.panelglass.core.model.IntRect
 import com.smnexstudio.panelglass.core.model.Lang
@@ -296,10 +298,27 @@ class TranslationPipeline @Inject constructor(
      * resolved by [SeriesResolver.resolve].
      */
     private suspend fun translateGroups(
-        regions: MutableList<TextRegion>, crops: Map<Int, Bitmap>, cfg: TranslateConfig, priorContext: List<ContextPair>,
+        regions: MutableList<TextRegion>, crops: Map<Int, Bitmap>, baseCfg: TranslateConfig, priorContext: List<ContextPair>,
         started: Long, onStage: (Stage) -> Unit, timeoutMs: Long = stageTimeoutMs,
         onGroup: suspend (group: List<Int>, translated: Array<String?>) -> Unit,
     ): GroupsOutcome {
+        // Name memory (English-to-Arabic): names this page introduces in captions/labels are
+        // remembered in the series glossary with one Arabic spelling, and this page already
+        // translates with them. A remembered name is never overwritten; the reader can edit or
+        // delete the glossary rows like any other term.
+        val cfg = if (baseCfg.src == Lang.EN && baseCfg.tgt == Lang.AR) {
+            val learned = NameMemory.detect(regions.map { it.text to it.kind }, baseCfg.glossary)
+            if (learned.isEmpty()) baseCfg else {
+                if (baseCfg.seriesKey.isNotEmpty()) {
+                    learned.forEach { name ->
+                        runCatching {
+                            glossary.upsert(GlossaryEntry(seriesKey = baseCfg.seriesKey, source = name.source, target = name.target))
+                        }
+                    }
+                }
+                baseCfg.copy(glossary = baseCfg.glossary + learned.associate { it.source to it.target })
+            }
+        } else baseCfg
         val groups = TranslateGroups.plan(cfg.engineId, regions)
         // The user's own server may be a slow model on a home computer: its "Wait for a reply" setting can only raise the cap.
         val groupTimeoutMs = if (cfg.engineId == EngineId.CUSTOM) maxOf(timeoutMs, cfg.customTimeoutMs) else timeoutMs
@@ -468,7 +487,7 @@ class TranslationPipeline @Inject constructor(
         }
 
         /** Bump whenever rendering changes so stale patches are not served from the disk cache. */
-        const val PIPELINE_VERSION = 16
+        const val PIPELINE_VERSION = 17
         const val MIN_EDGE = 96
         private const val TAG = "TranslationPipeline"
         const val STAGE_TIMEOUT_MS = 50_000L

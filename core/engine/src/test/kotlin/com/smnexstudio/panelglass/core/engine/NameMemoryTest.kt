@@ -1,0 +1,117 @@
+package com.smnexstudio.panelglass.core.engine
+
+import com.smnexstudio.panelglass.core.engine.llm.LlmContract
+import com.smnexstudio.panelglass.core.engine.local.LocalPrompt
+import com.smnexstudio.panelglass.core.model.Lang
+import com.smnexstudio.panelglass.core.model.RegionItem
+import com.smnexstudio.panelglass.core.model.RegionKind
+import com.smnexstudio.panelglass.core.model.TranslateRequest
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+
+/**
+ * Name memory for English-to-Arabic comics: names introduced in captions are remembered with one
+ * Arabic spelling and never translated by meaning, ordinary phrases are not learned as names, and
+ * a remembered spelling is enforced on the model's output.
+ */
+class NameMemoryTest {
+    // The shape of a real introduction page: place caption, agent labels, an A.K.A. codename.
+    private val page = listOf(
+        "STAMFORD, CONNECTICUT." to RegionKind.FREE,
+        "SO, FITZ, HOW MUCH DAMAGE DO YOU FIGURE A DEFUNCT HYDRA SPY SATELLITE MAKES?" to RegionKind.ENCLOSED,
+        "S.H.I.E.L.D. AGENT MELINDA MAY." to RegionKind.FREE,
+        "LEO FITZ." to RegionKind.FREE,
+        "BATTLECARRIER PERICLES." to RegionKind.CAPTION,
+        "S.H.I.E.L.D. AGENT PHIL COULSON." to RegionKind.FREE,
+        "JEMMA SIMMONS, PHD." to RegionKind.FREE,
+        "BOBBI MORSE (A.K.A. MOCKINGBIRD)." to RegionKind.FREE,
+        "DEPARTMENT OF DEFENSE." to RegionKind.ENCLOSED,
+        "HENRY HAYES (A.K.A. DEATHLOK)." to RegionKind.FREE,
+    )
+
+    @Test
+    fun detectsIntroducedNamesWithStableArabicSpellings() {
+        val learned = NameMemory.detect(page, emptyMap()).associate { it.source to it.target }
+        assertEquals("موكينغبيرد", learned["MOCKINGBIRD"])
+        assertEquals("ديثلوك", learned["DEATHLOK"])
+        assertEquals("ميليندا ماي", learned["MELINDA MAY"])
+        assertEquals("ليو فيتز", learned["LEO FITZ"])
+        assertEquals("فيل كولسون", learned["PHIL COULSON"])
+        assertEquals("بوبي مورس", learned["BOBBI MORSE"])
+        assertEquals("جيما سيمونز", learned["JEMMA SIMMONS"])
+        assertEquals("هينري هايز", learned["HENRY HAYES"])
+        assertEquals("S.H.I.E.L.D", learned["S.H.I.E.L.D"])
+        assertTrue(learned.keys.any { it.contains("PERICLES") }, learned.toString())
+        assertTrue(learned.keys.any { it.contains("STAMFORD") }, learned.toString())
+    }
+
+    @Test
+    fun doesNotLearnPhrasesOrDialogueAsNames() {
+        val learned = NameMemory.detect(page, emptyMap()).map { it.source }
+        assertTrue(learned.none { it.contains("DEPARTMENT") }, learned.toString())
+        assertTrue(learned.none { it.contains("DAMAGE") || it.contains("SATELLITE") }, learned.toString())
+        assertTrue(learned.none { it == "AGENT" || it == "PHD" }, learned.toString())
+        // A narration sentence in a caption is a sentence, however short its words are.
+        val narration = NameMemory.detect(
+            listOf("MEANWHILE, BACK AT THE BASE." to RegionKind.CAPTION, "GROUND TEAMS BE ADVISED..." to RegionKind.ENCLOSED),
+            emptyMap(),
+        )
+        assertTrue(narration.isEmpty(), narration.toString())
+    }
+
+    @Test
+    fun rememberedNamesAreNeverRelearnedOrOverwritten() {
+        val existing = mapOf("Mockingbird" to "موكينغبيرد", "LEO FITZ" to "ليو فيتز")
+        val learned = NameMemory.detect(page, existing).map { it.source.uppercase() }
+        assertTrue("MOCKINGBIRD" !in learned && "LEO FITZ" !in learned, learned.toString())
+    }
+
+    @Test
+    fun transliterationKeepsNamesAsNames() {
+        assertEquals("موكينغبيرد", NameMemory.transliterate("Mockingbird"))
+        assertEquals("ديثلوك", NameMemory.transliterate("Deathlok"))
+        assertEquals("فيتز", NameMemory.transliterate("Fitz"))
+        assertEquals("جيما سيمونز", NameMemory.transliterate("Jemma Simmons"))
+        assertEquals("ستامفورد", NameMemory.transliterate("Stamford"))
+    }
+
+    @Test
+    fun enforceReplacesLatinNamesWithTheRememberedSpelling() {
+        val glossary = mapOf("Mockingbird" to "موكينغبيرد", "Melinda May" to "ميليندا ماي")
+        assertEquals(
+            "موكينغبيرد، ابقي يقظة",
+            NameMemory.enforce("MOCKINGBIRD, STAY SHARP", "Mockingbird، ابقي يقظة", glossary),
+        )
+        // Surname alone in Latin is still the remembered name.
+        assertEquals(
+            "لا تتقني عليّ يا ماي",
+            NameMemory.enforce("NOT TO GET TECHNICAL ON ME, MAY...", "لا تتقني عليّ يا May", glossary),
+        )
+        // Already remembered spelling: untouched. No glossary term in the source: untouched.
+        assertEquals("موكينغبيرد هنا", NameMemory.enforce("MOCKINGBIRD IS HERE", "موكينغبيرد هنا", glossary))
+        assertEquals("May flowers", NameMemory.enforce("FLOWERS", "May flowers", glossary))
+    }
+
+    @Test
+    fun arabicPunctuationInsideArabicTextOnly() {
+        assertEquals("هل أنت متأكد؟", NameMemory.arabicPunctuation("هل أنت متأكد?"))
+        assertEquals("وزارة الدفاع، هل تسمعني؟", NameMemory.arabicPunctuation("وزارة الدفاع, هل تسمعني ?"))
+        assertEquals("S.H.I.E.L.D.", NameMemory.arabicPunctuation("S.H.I.E.L.D."))
+    }
+
+    @Test
+    fun promptsTellEveryEngineNamesAreNotMeanings() {
+        val req = TranslateRequest(
+            listOf(RegionItem(0, "p", RegionKind.CAPTION, "BATTLECARRIER PERICLES.")),
+            Lang.EN, Lang.AR, mapOf("Mockingbird" to "موكينغبيرد"),
+        )
+        for (prompt in listOf(LlmContract.systemPrompt(req), LocalPrompt.system(req), LocalPrompt.plain(req.items[0], req).system)) {
+            assertTrue(prompt.contains("names, not meanings"), prompt)
+            assertTrue(prompt.contains("never translate what a name means"), prompt)
+            assertTrue(prompt.contains("Mockingbird"), prompt)
+        }
+        assertTrue(LlmContract.systemPrompt(req).contains("captions, labels", ignoreCase = true))
+        assertTrue(LocalPrompt.system(req).contains("captions and labels too"))
+    }
+}

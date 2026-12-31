@@ -243,7 +243,12 @@ class BatchingTranslator @Inject constructor(
                 val result = engine.translate(req).associateBy { it.i }
                 batch.forEachIndexed { idx, p ->
                     val got = result[idx]
-                    p.result.complete(Reading(got?.text?.takeIf { it.isNotBlank() } ?: p.item.text, got?.source))
+                    // Remembered names never survive in Latin script next to Arabic lettering, and
+                    // Arabic text carries Arabic punctuation, whichever engine produced it.
+                    val text = got?.text?.takeIf { it.isNotBlank() }?.let {
+                        if (tgt == Lang.AR) NameMemory.arabicPunctuation(NameMemory.enforce(p.item.text, it, glossary)) else it
+                    } ?: p.item.text
+                    p.result.complete(Reading(text, got?.source))
                 }
                 return
             } catch (e: CancellationException) {
