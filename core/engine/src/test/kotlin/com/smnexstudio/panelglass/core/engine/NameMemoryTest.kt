@@ -41,7 +41,8 @@ class NameMemoryTest {
         assertEquals("بوبي مورس", learned["BOBBI MORSE"])
         assertEquals("جيما سيمونز", learned["JEMMA SIMMONS"])
         assertEquals("هينري هايز", learned["HENRY HAYES"])
-        assertEquals("S.H.I.E.L.D", learned["S.H.I.E.L.D"])
+        // A dotted acronym is remembered by sound too, so it letters as Arabic like every name.
+        assertEquals("شيلد", learned["S.H.I.E.L.D"])
         assertTrue(learned.keys.any { it.contains("PERICLES") }, learned.toString())
         assertTrue(learned.keys.any { it.contains("STAMFORD") }, learned.toString())
     }
