@@ -38,6 +38,7 @@ import com.smnexstudio.panelglass.core.model.Patch
 import com.smnexstudio.panelglass.core.model.SkipReason
 import com.smnexstudio.panelglass.core.model.TextLine
 import com.smnexstudio.panelglass.core.model.TranslateConfig
+import com.smnexstudio.panelglass.core.model.TranslationCacheIdentity
 import com.smnexstudio.panelglass.core.ocr.BoxKind
 import com.smnexstudio.panelglass.core.ocr.PageDetection
 import com.smnexstudio.panelglass.core.ocr.TextBox
@@ -185,7 +186,7 @@ class TranslationPipelineTest {
      * sleep, with room for a machine busy running every module's tests.
      */
     private suspend fun awaitCached(bmp: Bitmap) = withTimeout(30_000) {
-        val key = cache.key(TranslationPipeline.nativeHash(bmp), cfg.src, cfg.tgt, cfg.engineId, TranslationPipeline.PIPELINE_VERSION, cfg.fontId, "")
+        val key = cache.key(TranslationPipeline.nativeHash(bmp), cfg.src, cfg.tgt, cfg.engineId, TranslationPipeline.PIPELINE_VERSION, cfg.fontId, TranslationCacheIdentity.patchVariant(cfg))
         while (cache.get(key) == null) delay(20)
     }
 
