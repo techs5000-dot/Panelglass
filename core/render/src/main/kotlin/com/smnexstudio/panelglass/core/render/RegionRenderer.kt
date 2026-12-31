@@ -95,8 +95,16 @@ class RegionRenderer @Inject constructor(
 
         // Free text may drift toward emptier art; expand the crop to include the destination.
         var target = region.bbox
+        // A container shared with sibling regions (or one vastly larger than this text, e.g. a whole panel
+        // boxed as a balloon) is not this region's layout room: lettering every sibling centred in it and
+        // erasing it whole stacked all their translations in one white block. Such a region keeps its own box.
+        val sharedContainer = region.container != null && avoid.any { it == region.container }
+        val usableContainer = region.container?.takeIf {
+            !sharedContainer && it.width <= region.bbox.width * BALLOON_MAX_WIDTH_X &&
+                it.height <= region.bbox.height * BALLOON_MAX_WIDTH_X
+        }
         // Balloon text lays out in the balloon, inset so it stays off the outline and out of the tail corners.
-        val balloon = region.container?.takeIf { region.kind == RegionKind.ENCLOSED && it.width > region.bbox.width }
+        val balloon = usableContainer?.takeIf { region.kind == RegionKind.ENCLOSED && it.width > region.bbox.width }
         if (balloon != null) {
             val inset = (minOf(balloon.width, balloon.height) * BALLOON_INSET).toInt()
             var t = balloon.inflate(-inset).union(region.bbox)
@@ -112,7 +120,7 @@ class RegionRenderer @Inject constructor(
         // The erase covers the whole balloon, not only the text box: a line the reading left out ("……" above the
         // dialogue) is lettering too and stayed on the page next to the translation. The balloon's outline is kept
         // (it touches the outside, see TextEraser); joined balloons, far wider than the text, are not taken whole.
-        val ownBalloon = region.container?.takeIf { region.kind == RegionKind.ENCLOSED && it.width <= region.bbox.width * BALLOON_MAX_WIDTH_X }
+        val ownBalloon = usableContainer?.takeIf { region.kind == RegionKind.ENCLOSED }
         if (ownBalloon != null) cropRect = cropRect.union(ownBalloon.inflate(pad)).clamp(page.width, page.height)
         if ((region.kind == RegionKind.FREE) && energy != null) {
             target = FreeTextPlacer.place(energy, ENERGY_SCALE, region.bbox, region.fontSizePx.toInt(), page.width, page.height)
@@ -125,7 +133,7 @@ class RegionRenderer @Inject constructor(
         // Should the eraser refuse, the fallback is a mask over the source text's own footprint.
         // The pad grows with the lettering: a fixed 2 px left caption glyph edges (and the second
         // line of a tight two-line label) showing beside the Arabic as English residue.
-        val maskPad = max(MASK_PAD, (region.fontSizePx * MASK_PAD_OF_GLYPH).toInt())
+        val maskPad = maskPad(region.fontSizePx, region.bbox)
         val maskBox = (widened?.let { region.bbox.union(it) } ?: region.bbox).inflate(maskPad).clamp(page.width, page.height)
 
         val crop = page.crop(cropRect)
@@ -162,6 +170,7 @@ class RegionRenderer @Inject constructor(
             // erased or masked, that is where it goes (moved away, it sat over the art above a wiped strip).
             val placed = if (balloon == null && (panel || erased)) region.bbox else target
             val local = (widened ?: shaped ?: placed).offset(-cropRect.left, -cropRect.top)
+                .clamp(raster.width, raster.height)
             // The translation takes the source text's place, at whatever size fits there: the art around it is untouched.
             if (panel) drawMask(canvas, maskBox.offset(-cropRect.left, -cropRect.top), region)
             val outline = !erased && !panel
@@ -280,7 +289,11 @@ class RegionRenderer @Inject constructor(
         debug?.invoke("fit box=${inner.width}x${inner.height} max=${maxSize.toInt()} size=${tp.textSize.toInt()} lines=${layout.lineCount} tried:$why")
         val x = inner.left + (inner.width - layout.width) / 2f
         val y = inner.top + (inner.height - layout.height) / 2f
-        canvas.save(); canvas.translate(x, y)
+        // Never letter outside this region's box, however the fit came out: overflow painted over
+        // neighbouring panels (and past the page edge) when a long translation met a small box.
+        canvas.save()
+        canvas.clipRect(box.left, box.top, box.right, box.bottom)
+        canvas.translate(x, y)
         if (outline) {
             val sp = p.stroke
             sp.typeface = tp.typeface; sp.textSize = tp.textSize
@@ -467,6 +480,14 @@ class RegionRenderer @Inject constructor(
         const val MASK_PAD = 2
         /** Mask padding as a fraction of the source glyph size, so caption edges stay covered. */
         const val MASK_PAD_OF_GLYPH = 0.35f
+        /** Hard cap on mask padding: an inflated glyph estimate must not inflate the white panel with it. */
+        const val MAX_MASK_PAD = 24
+
+        /** Mask padding for [fontSizePx] lettering in [box]: glyph-scaled, but never a panel of its own. */
+        internal fun maskPad(fontSizePx: Float, box: IntRect): Int =
+            max(MASK_PAD, (fontSizePx * MASK_PAD_OF_GLYPH).toInt())
+                .coerceAtMost(MAX_MASK_PAD)
+                .coerceAtMost(max(MASK_PAD, min(box.width, box.height) / 2))
         /** Fraction of a balloon's short side kept clear inside its box: balloons are round, boxes are not. */
         const val BALLOON_INSET = 0.14f
         /** Widest the balloon layout may get, as a multiple of the source text box (vertical Japanese is narrow). */

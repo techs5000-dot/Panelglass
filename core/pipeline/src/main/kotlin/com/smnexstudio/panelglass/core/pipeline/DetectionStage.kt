@@ -146,9 +146,17 @@ class DetectionStage(private val detector: TextDetector) {
          * each at half the room. The larger region (the earlier of two equal ones) is kept.
          */
         internal fun dropNested(regions: List<TextRegion>): List<TextRegion> = regions.filterIndexed { i, r ->
-            if (r.unread || r.unreadable) return@filterIndexed true
+            if (r.unreadable || r.bbox.area <= 0) return@filterIndexed true
+            // An engine-read (UNREAD) region has no text to compare, but overlapping detector boxes over the
+            // same lettering would each be sent as a crop and each return the same sentences. Keep the larger
+            // crop (the earlier of two equal ones); a merely neighbouring caption is not nested and stays.
+            if (r.unread) return@filterIndexed regions.withIndex().none { (j, o) ->
+                j != i && o.unread &&
+                    (o.bbox.area > r.bbox.area || (o.bbox.area == r.bbox.area && j < i)) &&
+                    (o.bbox.intersect(r.bbox)?.area ?: 0) >= r.bbox.area * NESTED_SHARE
+            }
             val core = r.text.filter(Char::isLetterOrDigit)
-            if (core.isEmpty() || r.bbox.area <= 0) return@filterIndexed true
+            if (core.isEmpty()) return@filterIndexed true
             regions.withIndex().none { (j, o) ->
                 j != i && !o.unread && !o.unreadable &&
                     (o.bbox.area > r.bbox.area || (o.bbox.area == r.bbox.area && j < i)) &&
@@ -168,21 +176,23 @@ class DetectionStage(private val detector: TextDetector) {
          * order. Each was erased with the whole balloon and gave a patch over the same rectangle, so the reader kept one
          * patch and dropped the other as a duplicate: the second sentence vanished, its Japanese erased. One region
          * also gives the engine the whole utterance and the lettering all the balloon's room. Not for a box spanning
-         * joined balloons, whose texts lie far apart ([ADJACENT_SPAN]), nor for regions the engine reads itself.
+         * joined balloons, whose texts lie far apart ([ADJACENT_SPAN]). Engine-read (UNREAD) regions merge the
+         * same way: left separate, each crop returned the balloon's sentences and each patch erased and
+         * lettered the whole shared container, stacking duplicates in one white block.
          */
         internal fun mergeSameBalloon(regions: List<TextRegion>, lang: Lang): List<TextRegion> {
             val groups = regions.withIndex()
-                .filter { (_, r) -> r.kind == RegionKind.ENCLOSED && r.container != null && r.state == ReadState.READ && r.text.isNotBlank() }
-                .groupBy { it.value.container!! }
+                .filter { (_, r) -> r.kind == RegionKind.ENCLOSED && r.container != null && r.state != ReadState.UNREADABLE && r.text.isNotBlank() }
+                .groupBy { it.value.container!! to it.value.state }
                 // Columns (or rows) of one balloon sit side by side: together they span about the sum of their sizes. Two
                 // balloons the detector boxed as one hold text far apart, which spans much more. The balloon's box may be
                 // smaller than the lettering (a spiky shout's text reaches into the spikes): the regions were already
                 // grouped by the balloon holding each text box's centre, so that is not checked again.
-                .filter { (balloon, members) ->
+                .filter { (key, members) ->
                     members.size > 1 && members.map { it.value.bbox }.let { boxes ->
                         val u = boxes.reduce(IntRect::union)
                         u.width <= boxes.sumOf { it.width } * ADJACENT_SPAN && u.height <= boxes.sumOf { it.height } * ADJACENT_SPAN &&
-                            balloon.width <= u.width * RegionRenderer.BALLOON_MAX_WIDTH_X
+                            key.first.width <= u.width * RegionRenderer.BALLOON_MAX_WIDTH_X
                     }
                 }
             if (groups.isEmpty()) return regions
@@ -194,7 +204,7 @@ class DetectionStage(private val detector: TextDetector) {
                 val first = ordered.first()
                 merged[members.minOf { it.index }] = first.copy(
                     bbox = ordered.map { it.bbox }.reduce(IntRect::union),
-                    text = LineJoiner.join(ordered.map { it.text }, cjk),
+                    text = if (first.unread) first.text else LineJoiner.join(ordered.map { it.text }, cjk),
                     lines = ordered.flatMap { it.lines },
                     vertical = ordered.count { it.vertical } * 2 >= ordered.size,
                 )

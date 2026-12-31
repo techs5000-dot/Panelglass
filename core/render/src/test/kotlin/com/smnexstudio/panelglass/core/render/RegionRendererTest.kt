@@ -89,6 +89,28 @@ class RegionRendererTest {
         assertEquals("art pixels repainted outside the balloon, first $first of $outside", 0, changed)
     }
 
+    /** Siblings sharing one container keep their own boxes: no patch erases or letters the whole container. */
+    @Test fun aSharedContainerIsNotErasedOrLetteredWhole() {
+        val p = renderer.render(RasterPixelSource(page()), region(), "Hello there", cfg, null, avoid = listOf(balloon))!!
+        assertTrue(inPage(p))
+        assertTrue("patch must not span the shared balloon", !covers(p, balloon))
+        assertTrue(covers(p, textBox))
+    }
+
+    /** A panel-sized container around a small caption is not layout room either. */
+    @Test fun aHugeContainerDoesNotSwallowTheCaption() {
+        val panel = IntRect(0, 0, w, h)
+        val caption = region(kind = RegionKind.CAPTION, box = IntRect(200, 300, 400, 340), container = panel)
+        val p = renderer.render(RasterPixelSource(page()), caption, "Stamford, Connecticut", cfg, null)!!
+        assertTrue(inPage(p))
+        assertTrue("patch must stay near the caption", p.wPct < 60f && p.hPct < 20f)
+    }
+
+    @Test fun maskPaddingIsCapped() {
+        assertEquals(RegionRenderer.MAX_MASK_PAD, RegionRenderer.maskPad(400f, IntRect(0, 0, 500, 500)))
+        assertTrue(RegionRenderer.maskPad(400f, IntRect(0, 0, 100, 20)) <= 10)
+    }
+
     @Test fun nothingIsDrawnForAnEmptyTranslationOrWhereTheSettingsSaySo() {
         val src = RasterPixelSource(page())
         assertNull(renderer.render(src, region(), "   ", cfg, null))
