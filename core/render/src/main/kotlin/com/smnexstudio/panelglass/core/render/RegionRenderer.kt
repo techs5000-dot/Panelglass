@@ -114,7 +114,10 @@ class RegionRenderer @Inject constructor(
                 val left = (region.bbox.centerX - maxW / 2f).toInt().coerceIn(t.left, t.right - maxW)
                 t = IntRect(left, t.top, left + maxW, t.bottom)
             }
-            target = t.clamp(page.width, page.height)
+            // A one-line title seeded as balloon text in a tall container lettered centred far below
+            // its English, which stayed visible at the top: layout room stays anchored to the source
+            // box, at most one text height of slack on any side.
+            target = anchored(t, region.bbox, anchorSlack(region)).clamp(page.width, page.height)
             cropRect = cropRect.union(target.inflate(pad)).clamp(page.width, page.height)
         }
         // The erase covers the whole balloon, not only the text box: a line the reading left out ("……" above the
@@ -126,9 +129,12 @@ class RegionRenderer @Inject constructor(
             target = FreeTextPlacer.place(energy, ENERGY_SCALE, region.bbox, region.fontSizePx.toInt(), page.width, page.height)
             cropRect = cropRect.union(target.inflate(pad)).clamp(page.width, page.height)
         }
-        // A vertical column of free text is a poor box for a horizontal sentence: the fit ends at a few pixels.
-        // Only then does the box widen, by the least that makes the text legible, and the mask grows with it.
-        val widened = if (balloon == null && region.vertical && region.kind != RegionKind.SFX) legibleBox(region, text, cfg, page.width, page.height, avoid) else null
+        // A vertical column of free text is a poor box for a horizontal sentence, and a one-line caption
+        // box is a poor box for a longer Arabic line: the fit ends at a few pixels, small and compressed.
+        // Only then does the box grow, by the least that makes the text legible, and the mask grows with it.
+        val widened = if (balloon == null && region.kind != RegionKind.SFX &&
+            (region.vertical || region.kind == RegionKind.CAPTION || region.kind == RegionKind.FREE || region.kind == RegionKind.IN_SCENE)
+        ) legibleBox(region, text, cfg, page.width, page.height, avoid) else null
         if (widened != null) cropRect = cropRect.union(widened.inflate(pad)).clamp(page.width, page.height)
         // Should the eraser refuse, the fallback is a mask over the source text's own footprint.
         // The pad grows with the lettering: a fixed 2 px left caption glyph edges (and the second
@@ -155,6 +161,10 @@ class RegionRenderer @Inject constructor(
         // balloon whose paper is not found (a caption on art, a dark balloon) keeps its box.
         val shape = if (erased && ownBalloon != null && region.kind == RegionKind.ENCLOSED) balloonShapeOf(raster, cropRect, ownBalloon) else null
         val shaped = shape?.boxes
+            // Paper room is anchored to the source text like every other layout box: a tall
+            // container's paper rectangle centred far below a one-line title lettered the Arabic
+            // there and left the English standing at the top.
+            ?.map { anchored(it, region.bbox, anchorSlack(region)) }
             ?.filter { legibleIn(it, text, cfg) }
             ?.maxByOrNull { fittedSize(it, text, region, cfg) }
         debug?.invoke("render crop=$cropRect target=$target balloon=$balloon shaped=$shaped of ${shape?.boxes?.size ?: 0} erase=${erase?.method} erased=$erased panel=$panel maskBox=$maskBox")
@@ -169,7 +179,11 @@ class RegionRenderer @Inject constructor(
             // Free text moves toward calmer art only when it is drawn over the untouched art; once its footprint is
             // erased or masked, that is where it goes (moved away, it sat over the art above a wiped strip).
             val placed = if (balloon == null && (panel || erased)) region.bbox else target
-            val local = (widened ?: shaped ?: placed).offset(-cropRect.left, -cropRect.top)
+            // Whatever room was found, the lettering stays at the source text: a box that does not
+            // reach the source box (within one text height) is not this region's place.
+            val chosen = (widened ?: shaped ?: placed)
+                .takeIf { it.intersects(region.bbox.inflate(anchorSlack(region))) } ?: region.bbox
+            val local = chosen.offset(-cropRect.left, -cropRect.top)
                 .clamp(raster.width, raster.height)
             // The translation takes the source text's place, at whatever size fits there: the art around it is untouched.
             if (panel) drawMask(canvas, maskBox.offset(-cropRect.left, -cropRect.top), region)
@@ -177,8 +191,10 @@ class RegionRenderer @Inject constructor(
             // Erasing can flip the ground under the lettering (white caption ink on dark art,
             // halo-filled light): the source ink colour then vanishes on its own cleaned patch,
             // which read as an empty strip. Letter in whichever of the source ink, black or
-            // white actually contrasts with the erased pixels inside the text box.
-            val erasedInk = if (erased) inkOnErased(raster, region.bbox.offset(-cropRect.left, -cropRect.top), region.fgColor) else null
+            // white actually contrasts with the ground inside the box actually lettered in —
+            // sampling the source box while lettering in a widened/shaped box elsewhere on
+            // different art chose an ink that vanished there.
+            val erasedInk = if (erased) inkOnErased(raster, local, region.fgColor) else null
             when (region.kind) {
                 RegionKind.ENCLOSED, RegionKind.CAPTION -> {
                     val clip = if (shaped != null) shape?.outline?.takeIf { it.size >= 3 }?.let { pts ->
@@ -319,26 +335,40 @@ class RegionRenderer @Inject constructor(
         tp.typeface = StudioFonts.typeface(cfg.fontId, cfg.tgt, bold = false, italic = false)
         val inset = max(1, (min(box.width, box.height) * 0.04f).toInt())
         val minLegible = max(MIN_LEGIBLE_PX, region.fontSizePx * MIN_LEGIBLE_OF_SOURCE)
-        val w0 = box.width - 2 * inset; val h0 = box.height - 2 * inset
         tp.textSize = minLegible
-        if (TextFit.fitsAt(text, w0, h0, tp, rtl = cfg.tgt == Lang.AR)) return null
+        fun fits(w: Int, h: Int) = TextFit.fitsAt(text, w - 2 * inset, h - 2 * inset, tp, rtl = cfg.tgt == Lang.AR)
+        if (fits(box.width, box.height)) return null
         val maxW = (box.width * MAX_WIDEN).toInt().coerceAtMost(pageW)
-        var w = box.width
-        val step = max(4, box.width / 8)
-        while (w < maxW) {
-            w = min(maxW, w + step)
-            if (TextFit.fitsAt(text, w - 2 * inset, h0, tp, rtl = cfg.tgt == Lang.AR)) break
+        // One extra line of height at most: a caption may wrap, it may not become a panel.
+        val maxH = (box.height + region.fontSizePx * MAX_GROW_LINES).toInt().coerceAtMost(pageH)
+        var w = box.width; var h = box.height
+        val stepW = max(4, box.width / 8)
+        while (w < maxW && !fits(w, h)) w = min(maxW, w + stepW)
+        if (!fits(w, h)) {
+            // Widening alone was not enough (a long Arabic caption in a one-line box): grow height
+            // too, first at the source width, then with the widened width.
+            val stepH = max(4, box.height / 4)
+            var grown = box.height
+            while (grown < maxH && !fits(box.width, grown)) grown = min(maxH, grown + stepH)
+            if (fits(box.width, grown)) { w = box.width; h = grown } else {
+                h = box.height
+                while (h < maxH && !fits(w, h)) h = min(maxH, h + stepH)
+            }
         }
         var left = box.centerX.toInt() - w / 2
         left = left.coerceIn(0, max(0, pageW - w))
-        var out = IntRect(left, box.top, min(pageW, left + w), box.bottom)
-        // Never over a neighbour: trim the widened box back to the nearest other region on each side.
+        var top = box.centerY.toInt() - h / 2
+        top = top.coerceIn(0, max(0, pageH - h))
+        var out = IntRect(left, top, min(pageW, left + w), min(pageH, top + h))
+        // Never over a neighbour: trim the grown box back to the nearest other region on each side.
         for (o in avoid) {
             if (!o.intersects(out) || o.intersects(box)) continue
             if (o.right <= box.left) out = out.copy(left = max(out.left, o.right + MASK_PAD + 1))
             else if (o.left >= box.right) out = out.copy(right = min(out.right, o.left - MASK_PAD - 1))
+            if (o.bottom <= box.top) out = out.copy(top = max(out.top, o.bottom + MASK_PAD + 1))
+            else if (o.top >= box.bottom) out = out.copy(bottom = min(out.bottom, o.top - MASK_PAD - 1))
         }
-        return if (out.width > box.width) out else null
+        return if (out.width > box.width || out.height > box.height) out else null
     }
 
     // Fitting (`fit`, `fitsAt`, `layout`) lives in [TextFit], shared with the Studio's renderer.
@@ -499,6 +529,15 @@ class RegionRenderer @Inject constructor(
         const val MIN_LEGIBLE_PX = 12f
         /** How far a vertical free-text column may widen for a horizontal translation. */
         const val MAX_WIDEN = 2.5f
+        /** Extra lines of height a caption/free box may grow by to stay legible. */
+        const val MAX_GROW_LINES = 1.2f
+
+        /** One text height: how far layout room may reach past the source box on any side. */
+        internal fun anchorSlack(region: TextRegion): Int = max(8, region.fontSizePx.toInt())
+
+        /** [box] kept within [slack] of [source] on every side, still covering [source] itself. */
+        internal fun anchored(box: IntRect, source: IntRect, slack: Int): IntRect =
+            box.intersect(source.inflate(slack))?.union(source) ?: source
         /** Half-side of an effect's crop as a multiple of its longer side. */
         const val SFX_CROP_HALF = 0.75f
     }

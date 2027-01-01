@@ -140,6 +140,7 @@ object NameMemory {
             // The exact remembered spelling already standing alone needs nothing; the same
             // spelling with stray Arabic letters glued on ("شيلدو" for "شيلد") is a near-miss
             // the model invented, and the remembered spelling replaces the whole token.
+            out = joinSeparatedRendering(out, rendering)
             out = correctArabicNearMiss(out, rendering)
             if (rendering in out) continue
             out = replaceTerm(out, term, rendering)
@@ -193,13 +194,27 @@ object NameMemory {
             .replace(text, Regex.escapeReplacement(r))
     }
 
+    /** [rendering] lettered with spaces between its letters ("ش ي ل د") joined back to the remembered spelling. */
+    private fun joinSeparatedRendering(text: String, rendering: String): String {
+        val r = rendering.trim()
+        if (r.length < 2 || r.any { it.isWhitespace() }) return text
+        val separated = r.map { Regex.escape(it.toString()) }.joinToString("\\s+")
+        return Regex(separated).replace(text, Regex.escapeReplacement(r))
+    }
+
     /**
      * Arabic punctuation inside Arabic text: ؟ ، ؛ instead of ? , ;, and no space before closing
-     * punctuation. Latin-only lines (a kept acronym, a sound effect) are untouched.
+     * punctuation. Latin-only lines (a kept acronym, a sound effect) are untouched. A run of three or
+     * more single Arabic letters separated by spaces is one word the model lettered apart ("ش ي ل د"
+     * for "شيلد", seen on the page even with no glossary entry to enforce): Arabic has no one-letter
+     * words to lose, so the run is joined deterministically instead of relying on a retry.
      */
     fun arabicPunctuation(text: String): String {
         if (text.none { it in '\u0600'..'\u06FF' }) return text
-        var out = text.replace('?', '؟').replace(';', '؛')
+        val letter = "[\\u0621-\\u064A\\u066E-\\u06D3]"
+        var out = Regex("(?<!$letter)($letter(?:\\s+$letter){2,})(?!$letter)")
+            .replace(text) { it.value.replace(Regex("\\s+"), "") }
+        out = out.replace('?', '؟').replace(';', '؛')
         out = Regex("""(?<=[\u0600-\u06FF])\s*,\s*""").replace(out, "، ")
         out = Regex("""\s+([،؟؛.!…:])""").replace(out, "$1")
         return out.trim()

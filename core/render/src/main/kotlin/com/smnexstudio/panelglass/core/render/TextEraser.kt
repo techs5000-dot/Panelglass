@@ -183,7 +183,13 @@ class TextEraser(
         else EraseResult(out, true, glyph, EraseResult.Method.INPAINT)
     }
 
-    /** Otsu on the bbox crop; the "dark" (or light, on dark art) class is the ink. */
+    /**
+     * Otsu on the bbox crop; the "dark" (or light, on dark art) class is the ink. The bbox is the union
+     * of OCR line boxes (or a detector box the lines were clipped to), so it is tight: descenders,
+     * outlines and a second line's edge sit just outside it and stayed on the page as English residue
+     * beside the Arabic. Ink of the same class within [searchReach] of ink inside the box is the same
+     * glyphs continuing, so it joins the mask; art ink farther away is not touched.
+     */
     private fun glyphMask(gray: Gray, local: IntRect, region: TextRegion): GlyphMask? {
         if (local.isEmpty) return null
         val sub = ByteArray(local.width * local.height)
@@ -192,13 +198,26 @@ class TextEraser(
         val thr = g.otsuThreshold()
         val darkText = Raster.lum(region.fgColor) < Raster.lum(region.bgColor)
         val inner = g.threshold(thr, darkText)
-        val full = GlyphMask.empty(0, 0, gray.width, gray.height)
+        val seed = GlyphMask.empty(0, 0, gray.width, gray.height)
         var n = 0
-        for (y in 0 until local.height) for (x in 0 until local.width) if (inner[x, y]) { full.set(local.left + x, local.top + y, true); n++ }
+        for (y in 0 until local.height) for (x in 0 until local.width) if (inner[x, y]) { seed.set(local.left + x, local.top + y, true); n++ }
         val frac = n.toFloat() / (local.width * local.height)
         // Nearly empty or nearly solid masks mean thresholding found no lettering.
-        return if (n < 4 || frac > 0.85f) null else full
+        if (n < 4 || frac > 0.85f) return null
+        val reach = searchReach(region.fontSizePx)
+        val near = Morphology.dilate(seed, reach)
+        val around = local.inflate(reach).clamp(gray.width, gray.height)
+        val full = GlyphMask.empty(0, 0, gray.width, gray.height)
+        for (y in around.top until around.bottom) for (x in around.left until around.right) {
+            val ink = if (darkText) gray[x, y] <= thr else gray[x, y] > thr
+            if (ink && near[x, y]) full.set(x, y, true)
+        }
+        return full
     }
+
+    /** How far outside the tight text box glyph ink is still the same lettering: a quarter glyph, capped. */
+    internal fun searchReach(fontSizePx: Float): Int =
+        max(glyphDilate, (fontSizePx * SEARCH_OF_GLYPH).roundToInt()).coerceAtMost(MAX_SEARCH_PX)
 
     // ---- helpers ----------------------------------------------------------------------------
 
@@ -249,6 +268,9 @@ class TextEraser(
         /** A lettering outline is about this fraction of the glyph height (7–8 px at the 93 px narration measured). */
         const val OUTLINE_OF_GLYPH = 0.08f
         const val MAX_OUTLINE_PX = 12
+        /** Glyph ink this fraction of the glyph height outside the tight box is still the same lettering. */
+        const val SEARCH_OF_GLYPH = 0.25f
+        const val MAX_SEARCH_PX = 20
         /** Share of the ink inside the text box the container fill must cover to count as an erase. */
         const val MIN_INK_COVERED = 0.6f
         const val SMEAR_RATIO_MAX = 2.5f

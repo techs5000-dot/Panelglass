@@ -62,6 +62,25 @@ class PageCleanerTest {
         assertEquals(0, inkLeft(out, IntRect(100, 105, 148, 195)))
     }
 
+    /** White caption ink on dark art: the fallback mask takes the dark ground, not white (a blank strip). */
+    @Test fun aFreeCaptionMaskTakesItsGroundColourNotWhite() {
+        val dark = Raster.rgb(30, 30, 60)
+        val r = Raster.solid(300, 300, dark)
+        val box = IntRect(80, 120, 220, 160)
+        for (y in box.top until box.bottom) for (x in box.left until box.right) r.set(x, y, white)
+        val caption = TextRegion(
+            bbox = box, kind = RegionKind.FREE, text = "BOBBI MORSE", bgColor = dark, fgColor = white,
+            lines = listOf(TextLine(box, "BOBBI MORSE", fontSizePx = 30f)),
+        )
+        val b = Bubble(
+            id = 1, pageId = 1, order = 0, kind = RegionKind.FREE,
+            polygon = rect(70f, 110f, 230f, 170f), sourceText = "BOBBI MORSE",
+            translatedText = "بوبي مورس", region = caption,
+        )
+        val out = cleaner.clean(r, listOf(b), emptyList())
+        assertEquals(dark, out[150, 140], "mask must be the caption's ground so white ink reads on it")
+    }
+
     @Test fun dismissedBubblesAndUnreplacedSoundEffectsAreKept() {
         val original = page()
         assertTrue(cleaner.clean(original, listOf(bubble(ignored = true)), emptyList()).argb.contentEquals(original.argb))

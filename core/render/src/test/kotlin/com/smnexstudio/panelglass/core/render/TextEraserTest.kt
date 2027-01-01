@@ -145,6 +145,33 @@ class TextEraserTest {
         assertEquals(0, dark)
     }
 
+    /**
+     * The tight OCR box cuts glyphs off: strokes continuing below/right of it stayed as English residue
+     * beside the Arabic (a caption title on art). Same-class ink near the box's ink is the same lettering
+     * and goes; a dark art block farther away stays.
+     */
+    @Test
+    fun glyphInkJustOutsideTheTightBoxIsErasedToo() {
+        val paper = Raster.rgb(240, 230, 200)
+        val crop = Raster.solid(320, 200, paper)
+        val bbox = IntRect(40, 40, 240, 80)
+        var x = bbox.left + 6
+        while (x < bbox.right - 10) {
+            fill(crop, IntRect(x, bbox.top + 4, x + 5, bbox.bottom + 10), Raster.rgb(0, 0, 0)) // descenders past the box
+            x += 18
+        }
+        fill(crop, IntRect(280, 150, 310, 185), Raster.rgb(0, 0, 0)) // art, well away from the lettering
+        val region = TextRegion(bbox = bbox, kind = RegionKind.FREE, text = "BATTLECARRIER PERICLES", bgColor = paper, fgColor = Raster.rgb(0, 0, 0))
+        val result = eraser.erase(crop, IntRect(0, 0, 320, 200), region)
+        assertTrue(result.erased)
+        var residue = 0
+        for (yy in bbox.top until bbox.bottom + 12) for (xx in bbox.left until bbox.right) {
+            if (Raster.lum(result.raster[xx, yy]) < 60) residue++
+        }
+        assertEquals(0, residue, "glyph ink below the tight box left behind")
+        assertTrue(Raster.lum(result.raster[295, 167]) < 60, "distant art must not be erased")
+    }
+
     @Test
     fun maskGeometryRecoversRotation() {
         val m = com.smnexstudio.panelglass.core.model.GlyphMask.empty(0, 0, 200, 200)

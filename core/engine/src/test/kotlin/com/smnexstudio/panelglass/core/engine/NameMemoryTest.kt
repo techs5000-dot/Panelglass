@@ -116,6 +116,15 @@ class NameMemoryTest {
         assertEquals("هل أنت متأكد؟", NameMemory.arabicPunctuation("هل أنت متأكد?"))
         assertEquals("وزارة الدفاع، هل تسمعني؟", NameMemory.arabicPunctuation("وزارة الدفاع, هل تسمعني ?"))
         assertEquals("S.H.I.E.L.D.", NameMemory.arabicPunctuation("S.H.I.E.L.D."))
+        // Separated letters are joined even with no glossary entry, and via enforce when there is one.
+        assertEquals("عميلة شيلد هنا", NameMemory.arabicPunctuation("عميلة ش ي ل د هنا"))
+        assertEquals(
+            "عميلة شيلد، ميليندا ماي",
+            NameMemory.enforce(
+                "S.H.I.E.L.D. AGENT MELINDA MAY.", "عميلة ش ي ل د، ميليندا ماي",
+                mapOf("S.H.I.E.L.D." to "شيلد"),
+            ),
+        )
     }
 
     @Test

@@ -106,6 +106,69 @@ class RegionRendererTest {
         assertTrue("patch must stay near the caption", p.wPct < 60f && p.hPct < 20f)
     }
 
+    /**
+     * A one-line title in a tall container lettered centred far below its English, which stayed
+     * visible (STAMFORD, CONNECTICUT at the top, its Arabic below the panel). Layout room is
+     * anchored to the source box: no lettering far below the title.
+     */
+    @Test fun aTitleInATallContainerLettersAtTheTitleNotFarBelow() {
+        val px = IntArray(w * h) { grey }
+        fun fill(r: IntRect, c: Int) { for (y in r.top until r.bottom) for (x in r.left until r.right) px[y * w + x] = c }
+        val tall = IntRect(100, 80, 500, 560)
+        val title = IntRect(150, 100, 450, 140)
+        fill(tall, white)
+        for (k in 0 until 8) fill(IntRect(160 + k * 36, 108, 184 + k * 36, 132), black)
+        val region = TextRegion(
+            bbox = title, kind = RegionKind.ENCLOSED, text = "STAMFORD, CONNECTICUT.",
+            lines = listOf(TextLine(title, "STAMFORD, CONNECTICUT.", fontSizePx = 36f)), container = tall,
+        )
+        val arabicCfg = TranslateConfig(Lang.EN, Lang.AR, EngineId.GOOGLE)
+        val p = renderer.render(RasterPixelSource(Raster(w, h, px)), region, "ستامفورد، كونيتيكت", arabicCfg, null)!!
+        val bmp = p.image as Bitmap
+        val left = Math.round(p.xPct * w / 100f); val top = Math.round(p.yPct * h / 100f)
+        var darkNear = 0; var darkFar = 0
+        for (y in 0 until bmp.height) for (x in 0 until bmp.width) {
+            val c = bmp.getPixel(x, y)
+            if (c ushr 24 == 0) continue
+            val lum = ((c shr 16) and 0xFF) * 299 + ((c shr 8) and 0xFF) * 587 + (c and 0xFF) * 114
+            if (lum / 1000 >= 80) continue
+            if (y + top <= title.bottom + 60) darkNear++ else if (y + top > title.bottom + 120) darkFar++
+        }
+        assertTrue("Arabic lettering at the title", darkNear > 50)
+        assertEquals("no lettering far below the title", 0, darkFar)
+        assertEquals(
+            IntRect(60, 60, 340, 180),
+            RegionRenderer.anchored(IntRect(0, 0, 400, 560), IntRect(100, 100, 300, 140), 40),
+        )
+    }
+
+    /**
+     * A one-line caption box is too small for its Arabic: it used to shrink small and compressed.
+     * The box grows (wider and/or one line taller) until the text is legible, and the strip is
+     * never blank — dark lettering stands on the mask.
+     */
+    @Test fun aCaptionBoxGrowsUntilItsArabicIsLegibleAndNotBlank() {
+        val box = IntRect(200, 300, 400, 336)
+        val caption = TextRegion(
+            bbox = box, kind = RegionKind.FREE, text = "BOBBI MORSE (A.K.A. MOCKINGBIRD).",
+            lines = listOf(TextLine(box, "BOBBI MORSE (A.K.A. MOCKINGBIRD).", fontSizePx = 36f)),
+            bgColor = white, fgColor = black,
+        )
+        val arabicCfg = TranslateConfig(Lang.EN, Lang.AR, EngineId.GOOGLE)
+        val p = renderer.render(
+            RasterPixelSource(page()), caption,
+            "بوبي مورس المعروفة باسم موكينغبيرد عميلة شيلد", arabicCfg.copy(freeTextMode = FreeTextMode.OVERLAY), null,
+        )!!
+        assertTrue("patch grew past the one-line box", p.wPct * w / 100f > box.width + 40 || p.hPct * h / 100f > box.height + 20)
+        val bmp = p.image as Bitmap
+        var dark = 0
+        for (y in 0 until bmp.height) for (x in 0 until bmp.width) {
+            val c = bmp.getPixel(x, y)
+            if (c ushr 24 != 0 && ((c shr 16) and 0xFF) < 80 && ((c shr 8) and 0xFF) < 80 && (c and 0xFF) < 80) dark++
+        }
+        assertTrue("lettering on the strip, not a blank bar", dark > 50)
+    }
+
     @Test fun maskPaddingIsCapped() {
         assertEquals(RegionRenderer.MAX_MASK_PAD, RegionRenderer.maskPad(400f, IntRect(0, 0, 500, 500)))
         assertTrue(RegionRenderer.maskPad(400f, IntRect(0, 0, 100, 20)) <= 10)

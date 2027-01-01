@@ -76,12 +76,11 @@ class PageCleaner @Inject constructor(private val eraser: TextEraser, private va
         if (result.erased) {
             forEachInside(poly, cropRect) { x, y -> out.set(x, y, result.raster[x - cropRect.left, y - cropRect.top]) }
         } else {
-            // The flat mask: the balloon's own colour in a balloon or caption, white on art; never outside the shape.
-            val color = when (b.kind) {
-                RegionKind.ENCLOSED, RegionKind.CAPTION -> region.bgColor or 0xFF000000.toInt()
-                else -> 0xFFFFFFFF.toInt()
-            }
-            val box = region.bbox.inflate(RegionRenderer.MASK_PAD).clamp(out.width, out.height)
+            // The flat mask takes the colour the lettering sat on, free text included (as the reader
+            // does): a plain white panel under white caption ink read as a blank strip, because the
+            // Studio letters in an ink chosen against the region's ground, not against white.
+            val color = region.bgColor or 0xFF000000.toInt()
+            val box = region.bbox.inflate(RegionRenderer.maskPad(region.fontSizePx, region.bbox)).clamp(out.width, out.height)
             forEachInside(poly, box) { x, y -> out.set(x, y, color) }
         }
     }

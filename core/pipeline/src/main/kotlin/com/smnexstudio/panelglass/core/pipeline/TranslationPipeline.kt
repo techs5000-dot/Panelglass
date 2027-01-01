@@ -322,7 +322,7 @@ class TranslationPipeline @Inject constructor(
         // remembered in the series glossary with one Arabic spelling, and this page already
         // translates with them. A remembered name is never overwritten; the reader can edit or
         // delete the glossary rows like any other term.
-        val cfg = if (baseCfg.src == Lang.EN && baseCfg.tgt == Lang.AR) {
+        var cfg = if (baseCfg.src == Lang.EN && baseCfg.tgt == Lang.AR) {
             val learned = NameMemory.detect(regions.map { it.text to it.kind }, baseCfg.glossary)
             if (learned.isEmpty()) baseCfg else {
                 if (baseCfg.seriesKey.isNotEmpty()) {
@@ -364,6 +364,22 @@ class TranslationPipeline @Inject constructor(
                 out[k]?.reviewReasons?.takeIf { it.isNotEmpty() }?.let { review[idx] = it }
                 // What the engine read replaces the placeholder: continuity context, the dump, and the glyph size.
                 if (regions[idx].unread) regions[idx] = withReading(regions[idx], out[k]?.source, cfg.src)
+            }
+            // An engine that reads crops (Gemini) had no source text before the call, so the name
+            // learning above saw only placeholders and learned nothing: learn from what it read now,
+            // for the next groups and pages. A remembered name is never overwritten.
+            if (baseCfg.src == Lang.EN && baseCfg.tgt == Lang.AR) {
+                val learned = NameMemory.detect(group.map { regions[it].text to regions[it].kind }, cfg.glossary)
+                if (learned.isNotEmpty()) {
+                    if (cfg.seriesKey.isNotEmpty()) {
+                        learned.forEach { name ->
+                            runCatching {
+                                glossary.upsert(GlossaryEntry(seriesKey = cfg.seriesKey, source = name.source, target = name.target))
+                            }
+                        }
+                    }
+                    cfg = cfg.copy(glossary = cfg.glossary + learned.associate { it.source to it.target })
+                }
             }
             onGroup(group, translated, review)
             context = (context + group.mapNotNull { idx ->
@@ -517,7 +533,7 @@ class TranslationPipeline @Inject constructor(
         }
 
         /** Bump whenever rendering changes so stale patches are not served from the disk cache. */
-        const val PIPELINE_VERSION = 20
+        const val PIPELINE_VERSION = 21
         const val MIN_EDGE = 96
         private const val TAG = "TranslationPipeline"
         const val STAGE_TIMEOUT_MS = 50_000L
