@@ -58,3 +58,29 @@ subprojects {
     pluginManager.withPlugin("com.android.application") { wireCoverage(android = true) }
     pluginManager.withPlugin("org.jetbrains.kotlin.jvm") { wireCoverage(android = false) }
 }
+
+// Robolectric downloads its android-all runtime jars from Maven Central at test time, outside Gradle's
+// cache, so one refused request on CI fails hundreds of tests before they start. Resolve the pinned jars
+// through Gradle instead (cached by setup-gradle, retried by Gradle), copy them to one directory, and
+// point every test JVM at it offline. Versions match Robolectric 4.14.1: SDK 34 (@Config level) and
+// SDK 35 (targetSdk for tests without one). Bump both with the Robolectric version in libs.versions.toml.
+val robolectricAndroidAll by configurations.creating {
+    isCanBeConsumed = false
+    isTransitive = false
+}
+dependencies {
+    robolectricAndroidAll("org.robolectric:android-all-instrumented:14-robolectric-10818077-i7")
+    robolectricAndroidAll("org.robolectric:android-all-instrumented:15-robolectric-12650502-i7")
+}
+val robolectricDepsDir = layout.buildDirectory.dir("robolectric-deps")
+val prefetchRobolectricDeps = tasks.register<Sync>("prefetchRobolectricDeps") {
+    from(robolectricAndroidAll)
+    into(robolectricDepsDir)
+}
+subprojects {
+    tasks.withType<Test>().configureEach {
+        dependsOn(prefetchRobolectricDeps)
+        systemProperty("robolectric.offline", "true")
+        systemProperty("robolectric.dependency.dir", robolectricDepsDir.get().asFile.absolutePath)
+    }
+}
