@@ -195,7 +195,7 @@ class NameMemoryTest {
                 ?.startsWith("ستامفورد") == true,
         )
         val battlecarrier = NameMemory.labelTranslation("BATTLECARRIER PERICLES.", RegionKind.CAPTION, glossary)
-        assertTrue(battlecarrier != null && battlecarrier.contains(' ') && battlecarrier.none { it in 'A'..'Z' }, battlecarrier)
+        assertTrue(battlecarrier != null && battlecarrier.contains(' ') && battlecarrier.none { it in 'A'..'Z' }, battlecarrier.toString())
         // A narration sentence is not a structured label and stays with the engine.
         assertEquals(
             null,
