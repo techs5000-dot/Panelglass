@@ -405,6 +405,7 @@
     <string name="studio_field_translation">Translation</string>
     <string name="studio_retranslate">Re-translate</string>
     <string name="studio_restore_bubble">Restore</string>
+    <string name="studio_needs_review">Needs review</string>
     <string name="studio_dismissed">Dismissed</string>
     <string name="studio_not_read">Not read yet</string>
     <string name="studio_add_bubble">Add bubble</string>

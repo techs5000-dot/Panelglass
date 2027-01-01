@@ -305,7 +305,9 @@ object LocalPrompt {
         append("same numbers, one per line, nothing else.\n")
         append("Dialogue: short natural ").append(tgt).append(" that fits a speech bubble. ")
         // No sample sound words here: a small model copied them ("THUD", "SLAM", "BOOM") into ordinary dialogue.
+        append("Lines are one page in reading order: use the whole page for pronouns and split sentences. ")
         append("Only lines marked (SFX) are sound effects; translate those as a short ").append(tgt).append(" sound word. ")
+        append("(CAPTION) is narration, (TITLE)/(SIGN) is a short place/name label, never dialogue and never left untranslated. ")
         append("Translate every line completely, captions and labels too: keep every clause, negation, number and name, ")
         append("never drop meaning to shorten and never invent meaning. ")
         append("Proper names (people, organisations, places, aliases, codenames) are names, not meanings: write them in ")
@@ -321,15 +323,23 @@ object LocalPrompt {
         if (req.glossary.isNotEmpty()) {
             append("Glossary: ").append(PromptParts.glossaryInline(req.glossary)).append('\n')
         }
-        if (req.priorContext.isNotEmpty()) {
+        if (req.corrections.isNotEmpty()) {
+            append("Reader's corrected translations (follow exactly where they apply):\n")
+            append(PromptParts.corrections(req.corrections))
+        }
+        if (req.contextSummary.isNotBlank() || req.priorContext.isNotEmpty()) {
             append("Earlier lines, for continuity only, do not output them:\n")
-            append(PromptParts.context(req.priorContext))
+            append(req.contextSummary.ifBlank { PromptParts.context(req.priorContext) }).append('\n')
+        }
+        if (req.qualityFeedback.isNotEmpty()) {
+            append("Asked again after a quality check failed; fix exactly that fault:\n")
+            req.qualityFeedback.entries.sortedBy { it.key }.forEach { (i, why) -> append("- ").append(i).append(": ").append(why).append('\n') }
         }
     }
 
-    /** `i: text` per item, one per line (a bubble's own line breaks become spaces); SFX items are marked. */
+    /** `i: (ROLE) text` per item, one per line, in reading order (a bubble's line breaks become spaces). */
     fun payload(items: List<RegionItem>): String = items.joinToString("\n") {
-        "${it.i}: " + (if (it.kind == RegionKind.SFX) "(SFX) " else "") + oneLine(it.text)
+        "${it.i}: (${it.role.name}) " + oneLine(it.text)
     }
 
     /**

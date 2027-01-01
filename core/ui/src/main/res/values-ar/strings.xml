@@ -399,6 +399,7 @@
     <string name="studio_field_translation">الترجمة</string>
     <string name="studio_retranslate">إعادة الترجمة</string>
     <string name="studio_restore_bubble">استعادة</string>
+    <string name="studio_needs_review">يحتاج مراجعة</string>
     <string name="studio_dismissed">مستبعدة</string>
     <string name="studio_not_read">لم تُقرأ بعد</string>
     <string name="studio_add_bubble">إضافة فقاعة</string>

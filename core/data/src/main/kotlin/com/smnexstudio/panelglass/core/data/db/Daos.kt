@@ -12,6 +12,7 @@ import com.smnexstudio.panelglass.core.model.HistoryEntry
 import com.smnexstudio.panelglass.core.model.SeriesNotes
 import com.smnexstudio.panelglass.core.model.SfxCacheEntry
 import com.smnexstudio.panelglass.core.model.Site
+import com.smnexstudio.panelglass.core.model.TranslationCorrection
 import kotlinx.coroutines.flow.Flow
 
 /** [GlossaryDao.observeSummary]'s row: series with a glossary, and their terms together. */
@@ -77,6 +78,21 @@ interface GlossaryDao {
 
     @Delete
     suspend fun delete(entry: GlossaryEntry)
+}
+
+@Dao
+interface TranslationCorrectionDao {
+    @Query("SELECT * FROM translation_correction WHERE seriesKey = :seriesKey ORDER BY updatedAt DESC")
+    suspend fun forSeries(seriesKey: String): List<TranslationCorrection>
+
+    @Query("SELECT * FROM translation_correction ORDER BY seriesKey, source")
+    suspend fun all(): List<TranslationCorrection>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entry: TranslationCorrection)
+
+    @Delete
+    suspend fun delete(entry: TranslationCorrection)
 }
 
 @Dao

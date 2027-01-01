@@ -4,7 +4,20 @@ import kotlinx.serialization.Serializable
 import java.security.MessageDigest
 
 @Serializable
-data class ContextPair(val source: String, val translation: String)
+data class ContextPair(val source: String, val translation: String, val role: TextRole = TextRole.DIALOGUE)
+
+/** What a block is doing on the page, finer than its detector shape: a caption label is not dialogue. */
+@Serializable
+enum class TextRole { DIALOGUE, CAPTION, TITLE, SIGN, SFX }
+
+/** One block the quality gate could not clear, for a review list instead of silent wrong lettering. */
+@Serializable
+data class ReviewItem(
+    val index: Int,
+    val reasons: List<String>,
+    val source: String = "",
+    val candidate: String = "",
+)
 
 @Serializable
 data class TranslateConfig(
@@ -23,6 +36,8 @@ data class TranslateConfig(
     val patchQuality: Int = 100,
     val seriesKey: String = "",
     val glossary: Map<String, String> = emptyMap(),
+    /** The reader's own corrected source→translation pairs for this series; exact matches never reach an engine. */
+    val corrections: Map<String, String> = emptyMap(),
     val contextMode: ContextMode = ContextMode.BATCHED,
     /** The user's notes for the AI engines: Settings' notes until the pipeline adds the series' ([TranslationNotes]). */
     val notes: String = "",
@@ -113,6 +128,8 @@ data class PageResult(
     val skippedReason: SkipReason? = null,
     val timingMs: Long = 0,
     val contextPairs: List<ContextPair> = emptyList(),
+    /** Blocks held back by the quality gate (not rendered), in reading order. */
+    val reviewItems: List<ReviewItem> = emptyList(),
     /** Text blocks left untranslated because the bitmap's edge cut them (viewport snapshots); in bitmap pixels. */
     val deferred: List<IntRect> = emptyList(),
 )
@@ -120,7 +137,17 @@ data class PageResult(
 enum class SkipReason { NO_REGIONS, TOO_SMALL }
 
 @Serializable
-data class RegionItem(val i: Int, val imageId: String, val kind: RegionKind, val text: String)
+data class RegionItem(
+    val i: Int,
+    val imageId: String,
+    val kind: RegionKind,
+    val text: String,
+    /** Reading order within its page (0-based), independent of the batch-local [i]. */
+    val order: Int = i,
+    val role: TextRole = TextRole.DIALOGUE,
+    /** Soft lettering budget in characters; 0 means the engine judges from the source. */
+    val maxChars: Int = 0,
+)
 
 /** [source] is what the engine read, for items it was asked to read from an image ([TranslateRequest.readImages]). */
 @Serializable
@@ -146,10 +173,19 @@ class TranslateRequest(
      * page text they are followed. Machine translation (ML Kit) has no prompt and ignores them.
      */
     val notes: String = "",
+    /** Matched human corrections for this page only, as worked examples (exact matches are answered locally). */
+    val corrections: List<ContextPair> = emptyList(),
+    /** Compact summary of the preceding pages' end; continuity only, never re-translated. */
+    val contextSummary: String = "",
+    /** Why item `i` is being asked again after the quality gate flagged its first answer. */
+    val qualityFeedback: Map<Int, String> = emptyMap(),
 ) {
     /** Subset request for retries/fallbacks. The montage is dropped: its cell numbering would no longer match. */
     fun withItems(subset: List<RegionItem>): TranslateRequest {
         val ids = subset.map { it.i }.toSet()
-        return TranslateRequest(subset, src, tgt, glossary, priorContext, null, emptyList(), readImages.filterKeys { it in ids }, notes)
+        return TranslateRequest(
+            subset, src, tgt, glossary, priorContext, null, emptyList(), readImages.filterKeys { it in ids }, notes,
+            corrections, contextSummary, qualityFeedback.filterKeys { it in ids },
+        )
     }
 }

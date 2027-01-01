@@ -46,6 +46,9 @@ class TranslateJob(
     val regions: List<TextRegion>,
     val crops: Map<Int, Bitmap> = emptyMap(),
     val priorContext: List<ContextPair> = emptyList(),
+    /** Page size in pixels for the quality gate's bounds check; 0 when unknown (a viewport snapshot). */
+    val pageWidth: Int = 0,
+    val pageHeight: Int = 0,
     /**
      * Send without waiting [BatchingTranslator.WINDOW_MS] for other images to share the call: someone is watching this
      * one (the reader's viewport, a Studio page), and nothing else is coming to join it.
@@ -53,8 +56,8 @@ class TranslateJob(
     val immediate: Boolean = false,
 )
 
-/** A region's translation, and what the engine read when the region was [TextRegion.unread]. */
-class Reading(val text: String, val source: String?)
+/** A region's translation, what the engine read when unread, and why the quality gate held it for review. */
+class Reading(val text: String, val source: String?, val reviewReasons: List<String> = emptyList())
 
 /**
  * The translate stage. Resolves SFX through dictionary → cache → engine, de-duplicates by
@@ -79,6 +82,10 @@ class BatchingTranslator @Inject constructor(
         val read: Boolean = false,
         /** The user's notes for this series ([TranslateConfig.notes]); items with other notes never share a call. */
         val notes: String = "",
+        val corrections: Map<String, String> = emptyMap(),
+        val bbox: com.smnexstudio.panelglass.core.model.IntRect? = null,
+        val pageWidth: Int = 0,
+        val pageHeight: Int = 0,
     ) {
         val result = CompletableDeferred<Reading>()
         /** Set when the caller stopped waiting; the batch it was flushed into is cancelled once every member is. */
@@ -124,7 +131,17 @@ class BatchingTranslator @Inject constructor(
             if (region.unread) {
                 // Nothing to look up or de-duplicate: every unread region has the same placeholder text.
                 val crop = job.crops[i] ?: continue
-                pending += i to Pending(RegionItem(0, job.imageId, region.kind, ""), crop, cfg.src, cfg.tgt, cfg.glossary, job.priorContext, read = true, notes = cfg.notes)
+                val role = TranslationQuality.roleOf(region)
+                pending += i to Pending(
+                    RegionItem(0, job.imageId, region.kind, "", order = i, role = role, maxChars = TranslationQuality.maxChars(role, region.text)),
+                    crop, cfg.src, cfg.tgt, cfg.glossary, job.priorContext, read = true, notes = cfg.notes,
+                    corrections = cfg.corrections, bbox = region.bbox, pageWidth = job.pageWidth, pageHeight = job.pageHeight,
+                )
+                continue
+            }
+            // The reader's own correction of this exact line: answered from memory, no engine, no tokens.
+            TranslationQuality.exactCorrection(cfg.corrections, region.text)?.let { corrected ->
+                out[i] = Reading(corrected, null)
                 continue
             }
             if (region.kind == RegionKind.SFX) {
@@ -133,9 +150,14 @@ class BatchingTranslator @Inject constructor(
                 val hit = sfxDictionary.lookup(region.text, cfg.src, cfg.tgt) ?: cached[SfxCacheEntry.keyOf(norm, cfg.src, cfg.tgt, sfxVariant)]
                 if (hit != null) { out[i] = Reading(hit, null); continue }
             }
-            val dedupeKey = region.kind.name + "|" + (if (region.kind == RegionKind.SFX) TextNorm.sfxKey(region.text) else region.text.trim())
+            val role = TranslationQuality.roleOf(region)
+            val dedupeKey = region.kind.name + "|" + role.name + "|" + (if (region.kind == RegionKind.SFX) TextNorm.sfxKey(region.text) else region.text.trim())
             val p = local.getOrPut(dedupeKey) {
-                Pending(RegionItem(0, job.imageId, region.kind, region.text.trim()), job.crops[i], cfg.src, cfg.tgt, cfg.glossary, job.priorContext, notes = cfg.notes)
+                Pending(
+                    RegionItem(0, job.imageId, region.kind, region.text.trim(), order = i, role = role, maxChars = TranslationQuality.maxChars(role, region.text)),
+                    job.crops[i], cfg.src, cfg.tgt, cfg.glossary, job.priorContext, notes = cfg.notes,
+                    corrections = cfg.corrections, bbox = region.bbox, pageWidth = job.pageWidth, pageHeight = job.pageHeight,
+                )
             }
             pending += i to p
         }
@@ -219,8 +241,13 @@ class BatchingTranslator @Inject constructor(
     private suspend fun runBatch(engineId: EngineId, batch: List<Pending>) {
         val items = batch.mapIndexed { idx, p -> p.item.copy(i = idx) }
         val src = batch.first().src; val tgt = batch.first().tgt
-        val glossary = HashMap<String, String>().apply { batch.forEach { putAll(it.glossary) } }
-        val context = batch.flatMap { it.context }.distinct().takeLast(PromptParts.CONTEXT_LINES)
+        val allGlossary = HashMap<String, String>().apply { batch.forEach { putAll(it.glossary) } }
+        val sources = batch.map { it.item.text }
+        // Matched terms only, unless a crop's text is unknown until the engine reads it.
+        val glossary = TranslationQuality.matchedGlossary(allGlossary, sources, includeAll = batch.any { it.read })
+        val allCorrections = HashMap<String, String>().apply { batch.forEach { putAll(it.corrections) } }
+        val corrections = TranslationQuality.matchedCorrections(allCorrections, sources)
+        val context = batch.flatMap { it.context }.distinct().takeLast(TranslationQuality.CONTEXT_BLOCKS)
         val engine = when (val r = registry.resolve(engineId)) {
             is EngineResolution.Ready -> r.engine
             is EngineResolution.Failed -> { batch.forEach { it.result.completeExceptionally(EngineException(r.failure)) }; return }
@@ -235,20 +262,61 @@ class BatchingTranslator @Inject constructor(
                 montageIdx = crops.map { it.index }
             }
         }
-        val req = TranslateRequest(items, src, tgt, glossary, context, montage, montageIdx, readImages, batch.first().notes)
+        val req = TranslateRequest(
+            items, src, tgt, glossary, context, montage, montageIdx, readImages, batch.first().notes,
+            corrections = corrections, contextSummary = TranslationQuality.contextSummary(context),
+        )
 
         var attempt = 0
         while (true) {
             try {
-                val result = engine.translate(req).associateBy { it.i }
+                var result = engine.translate(req).associateBy { it.i }
+                fun cleaned(idx: Int, raw: String?): String {
+                    val text = raw?.trim().orEmpty()
+                    if (text.isBlank()) return ""
+                    val source = batch[idx].item.text.ifBlank { result[idx]?.source.orEmpty() }
+                    return if (tgt == Lang.AR) NameMemory.arabicPunctuation(NameMemory.enforce(source, text, allGlossary)) else text
+                }
+                fun gate(): Map<Int, List<TranslationQuality.Issue>> = TranslationQuality.inspect(
+                    items = items,
+                    outputs = items.associate { it.i to cleaned(it.i, result[it.i]?.text) },
+                    sources = items.associate { it.i to it.text.ifBlank { result[it.i]?.source.orEmpty() } },
+                    src = src, tgt = tgt, glossary = glossary,
+                    geometry = batch.withIndex().mapNotNull { (idx, p) ->
+                        val box = p.bbox ?: return@mapNotNull null
+                        if (p.pageWidth <= 0 || p.pageHeight <= 0) null else idx to (box to (p.pageWidth to p.pageHeight))
+                    }.toMap(),
+                )
+                var issues = gate()
+                // Re-ask only the flagged blocks, once, with the reason; the rest of the page is not re-billed.
+                val retry = issues.filterValues { list -> list.any { it.retryable } }.keys
+                if (retry.isNotEmpty()) {
+                    val retryItems = items.filter { it.i in retry }
+                    val retryReq = req.withItems(retryItems).let {
+                        TranslateRequest(
+                            it.items, it.src, it.tgt, it.glossary, it.priorContext, null, emptyList(), it.readImages, it.notes,
+                            it.corrections, it.contextSummary,
+                            qualityFeedback = retry.associateWith { idx -> issues.getValue(idx).joinToString(", ") { issue -> issue.name } },
+                        )
+                    }
+                    val second = runCatching { engine.translate(retryReq).associateBy { it.i } }.getOrNull()
+                    if (second != null) {
+                        val merged = result.toMutableMap()
+                        second.forEach { (idx, item) -> if (item.text.isNotBlank()) merged[idx] = item }
+                        val before = issues.values.sumOf { it.size }
+                        val saved = result
+                        result = merged
+                        val after = gate()
+                        // Keep whichever answer the gate faults less; a worse retry never replaces a better first try.
+                        if (after.values.sumOf { it.size } <= before) issues = after else { result = saved }
+                    }
+                }
                 batch.forEachIndexed { idx, p ->
                     val got = result[idx]
-                    // Remembered names never survive in Latin script next to Arabic lettering, and
-                    // Arabic text carries Arabic punctuation, whichever engine produced it.
-                    val text = got?.text?.takeIf { it.isNotBlank() }?.let {
-                        if (tgt == Lang.AR) NameMemory.arabicPunctuation(NameMemory.enforce(p.item.text, it, glossary)) else it
-                    } ?: p.item.text
-                    p.result.complete(Reading(text, got?.source))
+                    // No silent fallback to the source: a blank/flagged answer is held for review, not lettered.
+                    val text = cleaned(idx, got?.text)
+                    val reasons = issues[idx].orEmpty().map { it.name }
+                    p.result.complete(Reading(text, got?.source, reasons))
                 }
                 return
             } catch (e: CancellationException) {

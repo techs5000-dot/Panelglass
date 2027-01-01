@@ -9,6 +9,8 @@ import com.smnexstudio.panelglass.core.model.Lang
 import com.smnexstudio.panelglass.core.model.Pronoun
 import com.smnexstudio.panelglass.core.model.SeriesNotes
 import com.smnexstudio.panelglass.core.model.Site
+import com.smnexstudio.panelglass.core.model.RegionKind
+import com.smnexstudio.panelglass.core.model.TranslationCorrection
 import com.smnexstudio.panelglass.core.model.TranslationNotes
 import com.smnexstudio.panelglass.core.model.WebUrl
 import kotlinx.serialization.Serializable
@@ -35,6 +37,8 @@ data class BackupFile(
     val sites: List<BackupSite> = emptyList(),
     val glossary: List<BackupTerm> = emptyList(),
     val seriesNotes: List<BackupNotes> = emptyList(),
+    /** The reader's corrected translations per series; empty in older files. */
+    val corrections: List<BackupTerm> = emptyList(),
     /** Settings › Languages & notes › Translation notes; null in a file that has none. */
     val translationNotes: String? = null,
 ) {
@@ -93,6 +97,7 @@ class AppBackup @Inject constructor(
         },
         glossary = db.glossary().all().map { BackupTerm(it.seriesKey, it.source, it.target, it.pronoun?.name) },
         seriesNotes = db.seriesNotes().all().map { BackupNotes(it.seriesKey, it.notes) },
+        corrections = db.corrections().all().map { BackupTerm(it.seriesKey, it.source, it.target, it.kind.name) },
         translationNotes = settings.current().translationNotes,
     )
 
@@ -112,7 +117,7 @@ class AppBackup @Inject constructor(
             .getOrElse { throw BackupException(BackupProblem.UNREADABLE) }
         if (file.format != BackupFile.FORMAT) throw BackupException(BackupProblem.UNREADABLE)
         if (file.version > BackupFile.VERSION) throw BackupException(BackupProblem.NEWER)
-        if (file.sites.size > MAX_SITES || file.glossary.size > MAX_TERMS || file.seriesNotes.size > MAX_SERIES) {
+        if (file.sites.size > MAX_SITES || file.glossary.size > MAX_TERMS || file.corrections.size > MAX_TERMS || file.seriesNotes.size > MAX_SERIES) {
             throw BackupException(BackupProblem.UNREADABLE)
         }
         return file
@@ -175,6 +180,16 @@ class AppBackup @Inject constructor(
                 glossary[entry.seriesKey to entry.source] = kept
                 series += entry.seriesKey
                 terms++
+            }
+
+            for (t in backup.corrections) {
+                val entry = TranslationCorrection(
+                    seriesKey = t.seriesKey.trim().take(MAX_NAME_CHARS), source = t.source, target = t.target,
+                    kind = enumOrNull<RegionKind>(t.pronoun) ?: RegionKind.ENCLOSED,
+                ).capped()
+                if (entry.seriesKey.isEmpty() || entry.source.isEmpty() || entry.target.isEmpty()) continue
+                db.corrections().upsert(entry)
+                series += entry.seriesKey
             }
 
             for (n in backup.seriesNotes) {

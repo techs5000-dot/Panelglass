@@ -9,7 +9,7 @@ import com.smnexstudio.panelglass.core.model.ContextPair
  */
 object PromptParts {
     /** Preceding lines a prompt shows: enough to keep a conversation going, few enough to stay cheap. */
-    const val CONTEXT_LINES = 2
+    const val CONTEXT_LINES = 8
 
     /** `- term => rendering` per glossary entry, one per line. */
     fun glossaryList(glossary: Map<String, String>): String = glossary.entries.joinToString("") { "- " + pair(it.key, it.value) + "\n" }
@@ -17,8 +17,12 @@ object PromptParts {
     /** `term => rendering; …` on one line. */
     fun glossaryInline(glossary: Map<String, String>): String = glossary.entries.joinToString("; ") { pair(it.key, it.value) }
 
-    /** `- source => translation` per preceding line (the last [CONTEXT_LINES]), one per line. */
-    fun context(prior: List<ContextPair>): String = prior.takeLast(CONTEXT_LINES).joinToString("") { "- " + pair(it.source, it.translation) + "\n" }
+    /** `- [ROLE] source => translation` per preceding block (the last [CONTEXT_LINES]), one per line. */
+    fun context(prior: List<ContextPair>): String =
+        prior.takeLast(CONTEXT_LINES).joinToString("") { "- [" + it.role.name + "] " + pair(it.source, it.translation) + "\n" }
+
+    /** The reader's corrected pairs as worked examples; their renderings win over any habit. */
+    fun corrections(pairs: List<ContextPair>): String = pairs.joinToString("") { "- " + pair(it.source, it.translation) + "\n" }
 
     private fun pair(source: String, target: String) = "$source => $target"
 }

@@ -21,16 +21,21 @@ class TranslateGroupsTest {
         assertEquals(1, TranslateGroups.plan(EngineId.GEMINI, regions(TranslateGroups.CLOUD_GROUP)).size)
     }
 
+    @Test fun aWholeComicPageIsOneStructuredCloudCall() {
+        // The reference page's 20 blocks stay together so the model sees the whole page in reading order.
+        assertEquals(1, TranslateGroups.plan(EngineId.GEMINI, regions(20)).size)
+    }
+
     @Test fun manyRegionsAreSplitByCount() {
         val groups = TranslateGroups.plan(EngineId.CUSTOM, regions(40))
-        assertEquals(listOf(16, 16, 8), groups.map { it.size })
+        assertEquals(listOf(32, 8), groups.map { it.size })
         assertEquals((0 until 40).toList(), groups.flatten(), "every region once, in reading order")
     }
 
     @Test fun longTextIsSplitByCharacters() {
-        // Ten comments of 400 characters: 3 fit under 1,500, so four calls.
+        // Ten comments of 400 characters: 7 fit under 3,000, so two calls.
         val groups = TranslateGroups.plan(EngineId.GEMINI, regions(10, chars = 400))
-        assertEquals(listOf(3, 3, 3, 1), groups.map { it.size })
+        assertEquals(listOf(7, 3), groups.map { it.size })
     }
 
     @Test fun oneRegionLongerThanTheBudgetIsAGroupOfItsOwnAndNeverCut() {
@@ -41,7 +46,7 @@ class TranslateGroupsTest {
     @Test fun unreadRegionsWeighAsABubble() {
         val rs = List(30) { region("[unread]", ReadState.UNREAD) }
         val groups = TranslateGroups.plan(EngineId.GEMINI, rs)
-        assertEquals(listOf(16, 14), groups.map { it.size })
+        assertEquals(listOf(30), groups.map { it.size })
     }
 
     @Test fun onDeviceModelsKeepGroupsOfFour() {

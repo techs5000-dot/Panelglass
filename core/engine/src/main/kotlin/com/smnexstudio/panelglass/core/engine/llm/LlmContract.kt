@@ -41,7 +41,10 @@ object LlmContract {
     fun systemPrompt(req: TranslateRequest): String = buildString {
         append("You translate comic (manga/manhwa/manhua) text from ")
         append(req.src.displayName).append(" to ").append(req.tgt.displayName).append(".\n")
-        append("Input: a JSON array of objects {i, imageId, kind, text}. Items with the same imageId come from the same page, in reading order.\n")
+        append("Input: a JSON array of objects {i, imageId, kind, role, order, maxChars, text}. Items with the same imageId are ONE page: ")
+        append("translate them together as one ordered sequence, using the whole page for pronouns, speakers and sentences split across bubbles. ")
+        append("order is reading order; role is DIALOGUE, CAPTION (narration), TITLE (a place/name label), SIGN (text in the art) or SFX; ")
+        append("maxChars is a soft lettering budget, never a reason to drop meaning.\n")
         if (req.readImages.isEmpty()) {
             append("Output: ONLY a JSON array of objects {i, text}, one per input item, same i values, no extra keys, no prose, no code fences.\n")
         } else {
@@ -50,10 +53,12 @@ object LlmContract {
         }
         // A small local model often answers a single item with a bare object. The example says what a reply looks
         // like when there is one item, and that it is still an array.
-        append("Example with one item: input [{\"i\":9,\"imageId\":1,\"kind\":\"ENCLOSED\",\"text\":\"<source text>\"}] ")
+        append("Example with one item: input [{\"i\":9,\"imageId\":1,\"kind\":\"ENCLOSED\",\"role\":\"DIALOGUE\",\"order\":0,\"maxChars\":60,\"text\":\"<source text>\"}] ")
         append("gives output [{\"i\":9,\"text\":\"<translation>\"}]. A single item is still an array: the first character of your reply must be [.\n")
         append("Rules:\n")
-        append("- kind ENCLOSED or CAPTION or FREE or IN_SCENE: natural, idiomatic dialogue. Keep it short enough to fit the original bubble. Preserve tone, forms of address only where meaningful, and speaker intent.\n")
+        append("- role DIALOGUE: natural, idiomatic dialogue. Keep it short enough to fit the original bubble. Preserve tone, forms of address only where meaningful, and speaker intent.\n")
+        append("- role CAPTION: narration or an introduction label, translated completely in narration voice, never as speech. ")
+        append("role TITLE or SIGN: a place, organisation or name label; keep it a short label, names by sound, never a sentence and never left in the source language.\n")
         append("- kind SFX: a short comic onomatopoeia in the ").append(req.tgt.displayName)
         append(" comic style")
         // English examples are useful for an English target; for Arabic they bias the model toward Latin lettering.
@@ -76,9 +81,17 @@ object LlmContract {
             append("Glossary (always use these renderings):\n")
             append(PromptParts.glossaryList(req.glossary))
         }
-        if (req.priorContext.isNotEmpty()) {
-            append("Preceding lines from this chapter, for continuity only — do not re-translate them and do not repeat them in your output:\n")
-            append(PromptParts.context(req.priorContext))
+        if (req.corrections.isNotEmpty()) {
+            append("The reader's own corrected translations for this series (follow their names and wording exactly where they apply):\n")
+            append(PromptParts.corrections(req.corrections))
+        }
+        if (req.contextSummary.isNotBlank() || req.priorContext.isNotEmpty()) {
+            append("End of the preceding pages, for continuity only — do not re-translate them and do not repeat them in your output:\n")
+            append(req.contextSummary.ifBlank { PromptParts.context(req.priorContext) }).append('\n')
+        }
+        if (req.qualityFeedback.isNotEmpty()) {
+            append("These items are being asked again because the first answer failed a quality check; fix exactly that fault and keep everything else faithful:\n")
+            req.qualityFeedback.entries.sortedBy { it.key }.forEach { (i, why) -> append("- i=").append(i).append(": ").append(why).append('\n') }
         }
         if (req.sfxMontage != null && req.sfxMontageIndices.isNotEmpty()) {
             append("An image is attached: a grid of numbered cells, each containing one sound effect from a comic panel. ")
@@ -100,7 +113,9 @@ object LlmContract {
     fun userPayload(items: List<RegionItem>, read: Set<Int> = emptySet()): String = Json.encodeToString(JsonArray.serializer(), buildJsonArray {
         for (it in items) add(buildJsonObject {
             put("i", JsonPrimitive(it.i)); put("imageId", JsonPrimitive(it.imageId))
-            put("kind", JsonPrimitive(it.kind.name)); put("text", JsonPrimitive(it.text))
+            put("kind", JsonPrimitive(it.kind.name)); put("role", JsonPrimitive(it.role.name))
+            put("order", JsonPrimitive(it.order)); put("maxChars", JsonPrimitive(it.maxChars))
+            put("text", JsonPrimitive(it.text))
             if (it.i in read) put("read", JsonPrimitive(true))
         })
     })

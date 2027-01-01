@@ -8,7 +8,9 @@ import com.smnexstudio.panelglass.core.model.EngineFailure
 import com.smnexstudio.panelglass.core.model.EngineId
 import com.smnexstudio.panelglass.core.model.Lang
 import com.smnexstudio.panelglass.core.model.RegionItem
+import com.smnexstudio.panelglass.core.model.ContextPair
 import com.smnexstudio.panelglass.core.model.RegionKind
+import com.smnexstudio.panelglass.core.model.TextRole
 import com.smnexstudio.panelglass.core.model.TranslateRequest
 import com.smnexstudio.panelglass.core.model.TranslationNotes
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -55,6 +57,28 @@ class LlmContractTest {
         assertTrue(p.contains("ルフィ => Luffy"))
         assertTrue(p.contains("i=1"))
         assertTrue(p.contains("SLAM"))
+    }
+
+    @Test
+    fun pageContractCarriesRoleOrderCorrectionsContextAndQualityFeedback() {
+        val page = listOf(
+            RegionItem(0, "p", RegionKind.CAPTION, "STAMFORD, CONNECTICUT.", order = 0, role = TextRole.TITLE, maxChars = 44),
+            RegionItem(1, "p", RegionKind.ENCLOSED, "Stay sharp.", order = 1, role = TextRole.DIALOGUE, maxChars = 60),
+        )
+        val req = TranslateRequest(
+            page, Lang.EN, Lang.AR,
+            corrections = listOf(ContextPair("Stay sharp.", "خليك منتبه.")),
+            contextSummary = "- [TITLE] SOMEWHERE ELSE. => مكان آخر.",
+            qualityFeedback = mapOf(0 to "ECHO"),
+        )
+        val payload = LlmContract.userPayload(page)
+        assertTrue(payload.contains("\"role\":\"TITLE\"") && payload.contains("\"order\":0") && payload.contains("\"maxChars\":44"), payload)
+        val prompt = LlmContract.systemPrompt(req)
+        assertTrue(prompt.contains("ONE page") && prompt.contains("role TITLE or SIGN"), prompt)
+        assertTrue(prompt.contains("corrected translations") && prompt.contains("خليك منتبه."), prompt)
+        assertTrue(prompt.contains("End of the preceding pages") && prompt.contains("مكان آخر"), prompt)
+        assertTrue(prompt.contains("i=0: ECHO"), prompt)
+        assertTrue(LocalPrompt.payload(page).contains("0: (TITLE) STAMFORD"), LocalPrompt.payload(page))
     }
 
     @Test

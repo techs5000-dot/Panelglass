@@ -16,10 +16,10 @@ class PromptPartsTest {
     private val prior = listOf(ContextPair("一", "One."), ContextPair("二", "Two."), ContextPair("三", "Three."))
 
     @Test
-    fun rendersTermsAndTheLastTwoLines() {
+    fun rendersTermsAndTheLastBlocks() {
         assertEquals("- ミナ => Mina\n- 先輩 => senpai\n", PromptParts.glossaryList(glossary))
         assertEquals("ミナ => Mina; 先輩 => senpai", PromptParts.glossaryInline(glossary))
-        assertEquals("- 二 => Two.\n- 三 => Three.\n", PromptParts.context(prior))
+        assertEquals("- [DIALOGUE] 一 => One.\n- [DIALOGUE] 二 => Two.\n- [DIALOGUE] 三 => Three.\n", PromptParts.context(prior))
         assertEquals("", PromptParts.glossaryList(emptyMap()))
     }
 
@@ -31,8 +31,7 @@ class PromptPartsTest {
         assertTrue(cloud.contains("Glossary (always use these renderings):\n- ミナ => Mina\n- 先輩 => senpai\n"))
         assertTrue(local.contains("Glossary: ミナ => Mina; 先輩 => senpai\n"))
         for (p in listOf(cloud, local)) {
-            assertTrue(p.contains("- 二 => Two.\n- 三 => Three.\n"))
-            assertTrue(!p.contains("One."))
+            assertTrue(p.contains("- [DIALOGUE] 一 => One.\n- [DIALOGUE] 二 => Two.\n- [DIALOGUE] 三 => Three.\n"))
         }
     }
 }

@@ -17,6 +17,7 @@ class SeriesResolver(private val glossary: GlossaryRepository) {
         val entries = glossary.entries(cfg.seriesKey)
         return cfg.copy(
             glossary = cfg.glossary + entries.filter { it.source.isNotBlank() }.associate { it.source to it.target },
+            corrections = cfg.corrections + glossary.corrections(cfg.seriesKey),
             notes = TranslationNotes.compose(entries, glossary.notes(cfg.seriesKey), cfg.notes),
         )
     }

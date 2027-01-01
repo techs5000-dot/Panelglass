@@ -20,10 +20,10 @@ import com.smnexstudio.panelglass.core.model.TextRegion
 object TranslateGroups {
     /** Bubbles per on-device generation on a viewport: small enough that the first patches come early. */
     const val LOCAL_GROUP = 4
-    /** Regions per cloud call: above any comic screen seen, so comics keep their one call. */
-    const val CLOUD_GROUP = 16
-    /** Source characters per cloud call (~1,500 characters of Japanese is ~1,000 tokens in, ~2,000 out). */
-    const val CLOUD_CHARS = 1_500
+    /** Regions per cloud call: a whole comic page (20-odd blocks) stays one structured call. */
+    const val CLOUD_GROUP = 32
+    /** Source characters per cloud call: a dense page fits; a comment wall still splits before the watchdog. */
+    const val CLOUD_CHARS = 3_000
     /** What an unread region (the engine reads its crop) weighs against [CLOUD_CHARS]: about one bubble's text. */
     const val UNREAD_CHARS = 40
 

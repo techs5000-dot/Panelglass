@@ -118,6 +118,26 @@ data class GlossaryEntry(
     }
 }
 
+/**
+ * A translation the reader corrected by hand for one series. Exact source matches are answered from
+ * this memory without an engine call; near matches are shown as worked examples. Human corrections
+ * outrank the automatic name memory and are never overwritten by it.
+ */
+@Entity(tableName = "translation_correction", primaryKeys = ["seriesKey", "source"])
+data class TranslationCorrection(
+    val seriesKey: String,
+    val source: String,
+    val target: String,
+    val kind: RegionKind = RegionKind.ENCLOSED,
+    val updatedAt: Long = 0,
+) {
+    fun capped(): TranslationCorrection = copy(
+        source = source.trim().take(MAX_CHARS), target = target.trim().take(MAX_CHARS),
+    )
+
+    companion object { const val MAX_CHARS = 500 }
+}
+
 /** How a character is referred to. [prompt] is the engines' wording (English, as every prompt is). */
 enum class Pronoun(val prompt: String) {
     HE("male, he/him"),
