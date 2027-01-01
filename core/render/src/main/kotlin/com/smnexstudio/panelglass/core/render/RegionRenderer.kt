@@ -143,7 +143,10 @@ class RegionRenderer @Inject constructor(
         // If erasing is refused, this mask is the only thing between the Arabic and the source
         // residue: for lettering on art it covers the detector container footprint, not just
         // the tight OCR box.
-        val maskFootprint = if (region.kind == RegionKind.ENCLOSED) region.bbox else (region.container ?: region.bbox)
+        val container = region.container
+        val maskFootprint = if (region.kind == RegionKind.ENCLOSED || container == null ||
+            container.width > region.bbox.width * 3 || container.height > max(region.bbox.height * 5, (region.fontSizePx * 7).toInt())
+        ) region.bbox else container
         val maskBox = (widened?.let { maskFootprint.union(it) } ?: maskFootprint)
             .inflate(max(maskPad, (region.fontSizePx * 0.75f).toInt())).clamp(page.width, page.height)
         cropRect = cropRect.union(maskBox.inflate(pad)).clamp(page.width, page.height)

@@ -118,7 +118,7 @@ class TextEraser(
         // Post-erase verification: 60% ink coverage used to count as erased, leaving the other
         // 40% as English residue under the Arabic. Any substantial unchanged ink inside the
         // text box sends this to the free-text path, and ultimately to a footprint mask.
-        if (residualShare(crop, out, fillMask) > MAX_RESIDUAL_SHARE) return eraseFree(crop, cropRect, region)
+        if (residualShare(crop, out, holes, region) > MAX_RESIDUAL_SHARE) return eraseFree(crop, cropRect, region)
         return EraseResult(out, true, holes, EraseResult.Method.CONTAINER_FILL)
     }
 
@@ -168,7 +168,7 @@ class TextEraser(
             val color = meanColor(crop, ring)
             val out = crop.copy()
             for (y in 0 until crop.height) for (x in 0 until crop.width) if (glyphDil[x, y]) out.set(x, y, color)
-            if (residualShare(crop, out, glyphDil) > MAX_RESIDUAL_SHARE) {
+            if (residualShare(crop, out, glyph, region) > MAX_RESIDUAL_SHARE) {
                 return EraseResult(crop, false, glyph, EraseResult.Method.REJECTED_SMEAR)
             }
             return EraseResult(out, true, glyph, EraseResult.Method.HALO_FILL)
@@ -188,7 +188,7 @@ class TextEraser(
         val smeared = varRatio > SMEAR_RATIO_MAX || (around.mean > TEXTURED_MEAN && (meanRatio < SMEAR_RATIO_MIN || varRatio < SMEAR_VAR_LOSS))
         // Texture statistics alone can pass while glyph pixels remain unchanged. Verify the
         // actual footprint: substantial unchanged ink is residue, not a successful erase.
-        val residual = residualShare(crop, out, glyphDil) > MAX_RESIDUAL_SHARE
+        val residual = residualShare(crop, out, glyph, region) > MAX_RESIDUAL_SHARE
         return if (smeared || residual) EraseResult(crop, false, glyph, EraseResult.Method.REJECTED_SMEAR)
         else EraseResult(out, true, glyph, EraseResult.Method.INPAINT)
     }
@@ -281,11 +281,20 @@ class TextEraser(
     internal fun searchReach(fontSizePx: Float): Int =
         max(glyphDilate, (fontSizePx * SEARCH_OF_GLYPH).roundToInt()).coerceAtMost(MAX_SEARCH_PX)
 
-    /** Share of [mask] pixels the erase left byte-identical to the source lettering. */
-    private fun residualShare(crop: Raster, out: Raster, mask: GlyphMask): Float {
+    /**
+     * Share of ink-class [mask] pixels the erase left byte-identical. Background pixels inside a
+     * dilated mask are unchanged by design and must not count as residue.
+     */
+    private fun residualShare(crop: Raster, out: Raster, mask: GlyphMask, region: TextRegion): Float {
+        val fg = Raster.lum(region.fgColor)
+        val bg = Raster.lum(region.bgColor)
+        val split = (fg + bg) / 2
         var total = 0
         var residual = 0
         for (y in 0 until crop.height) for (x in 0 until crop.width) if (mask[x, y]) {
+            val lum = Raster.lum(crop[x, y])
+            val ink = if (fg < bg) lum <= split else lum > split
+            if (!ink) continue
             total++
             if (out[x, y] == crop[x, y]) residual++
         }

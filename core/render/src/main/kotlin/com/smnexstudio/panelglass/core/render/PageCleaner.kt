@@ -68,8 +68,11 @@ class PageCleaner @Inject constructor(private val eraser: TextEraser, private va
         // it discarded glyph parts the eraser had found in the container (a second line, an
         // outline), leaving English residue beside the Arabic. Balloons keep their polygon;
         // lettering on art may clean its container footprint.
-        val footprint = if (b.kind == RegionKind.ENCLOSED) shape else
-            (region.container ?: region.bbox)
+        val container = region.container
+        val footprintBase = if (container == null || container.width > region.bbox.width * 3 ||
+            container.height > max(region.bbox.height * 5, (region.fontSizePx * 7).roundToInt())
+        ) region.bbox else container
+        val footprint = if (b.kind == RegionKind.ENCLOSED) shape else footprintBase
                 .inflate(max(RegionRenderer.maskPad(region.fontSizePx, region.bbox), (region.fontSizePx * 0.75f).roundToInt()))
                 .clamp(out.width, out.height)
         fun allowed(x: Int, y: Int) = PolygonFit.contains(poly, x + 0.5f, y + 0.5f) ||
