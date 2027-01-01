@@ -182,7 +182,7 @@ object NameMemory {
                 Regex.escape(r) + """\s*[,،]\s+""" + Regex.escape(surname) + """\s*[,،]?\s*"""
             ).replace(out, Regex.escapeReplacement("$r، "))
         }
-        val letter = """[\u0621-\u064A\u066E-\u06D3]"""
+        val letter = """[ء-يٮ-ۓ]"""
         val occurrence = Regex("""(?<!$letter)""" + Regex.escape(r) + """(?!$letter)""")
         while (occurrence.findAll(out).count() > allowed) {
             val matches = occurrence.findAll(out).toList()
@@ -240,7 +240,7 @@ object NameMemory {
         val r = rendering.trim()
         if (r.isEmpty() || r.any { it.isWhitespace() }) return text
         // Arabic letters only: the block's punctuation (، ؟ ؛) after a name is not a stray letter.
-        val letter = """[\u0621-\u064A\u066E-\u06D3]"""
+        val letter = """[ء-يٮ-ۓ]"""
         return Regex("""(?<!$letter)""" + Regex.escape(r) + """$letter{1,2}(?!$letter)""")
             .replace(text, Regex.escapeReplacement(r))
     }
@@ -266,7 +266,7 @@ object NameMemory {
         var out = Regex("(?<!$letter)($letter(?:\\s+$letter){2,})(?!$letter)")
             .replace(text) { it.value.replace(Regex("\\s+"), "") }
         out = out.replace('?', '؟').replace(';', '؛')
-        out = Regex("""(?<=[\u0600-\u06FF])\s*,\s*""").replace(out, "، ")
+        out = Regex("""(?<=[؀-ۿ])\s*,\s*""").replace(out, "، ")
         out = Regex("""\s+([،؟؛.!…:])""").replace(out, "$1")
         return out.trim()
     }

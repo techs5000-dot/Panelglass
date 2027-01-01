@@ -62,7 +62,7 @@ object TranslationQuality {
             if (words.size > 1) {
                 val surname = words.last()
                 val repeatedSurname = Regex(
-                    Regex.escape(rendering.trim()) + """\s*[,،]?\s+""" + Regex.escape(surname) + """(?![\u0621-\u064A\u066E-\u06D3])"""
+                    Regex.escape(rendering.trim()) + """\s*[,،]?\s+""" + Regex.escape(surname) + """(?![ء-يٮ-ۓ])"""
                 )
                 if (repeatedSurname.containsMatchIn(output)) return true
             }
@@ -83,7 +83,7 @@ object TranslationQuality {
     fun renderingOccurrences(output: String, rendering: String): Int {
         val r = rendering.trim()
         if (r.isEmpty()) return 0
-        val letter = """[\u0621-\u064A\u066E-\u06D3]"""
+        val letter = """[ء-يٮ-ۓ]"""
         return Regex("""(?<!$letter)""" + Regex.escape(r) + """(?!$letter)""").findAll(output).count()
     }
 
