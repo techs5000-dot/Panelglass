@@ -338,7 +338,7 @@ object LocalPrompt {
 
     /** `i: text` per item in reading order; non-dialogue roles are marked, dialogue stays plain. */
     fun payload(items: List<RegionItem>): String = items.joinToString("\n") {
-        "${it.i}: " + (if (it.role == com.smnexstudio.panelglass.core.model.TextRole.DIALOGUE) "" else "(${it.role.name}) ") + oneLine(it.text)
+        "${it.i}: " + (if (it.kind == RegionKind.SFX) "(SFX) " else if (it.role == com.smnexstudio.panelglass.core.model.TextRole.DIALOGUE) "" else "(${it.role.name}) ") + oneLine(it.text)
     }
 
     /**
