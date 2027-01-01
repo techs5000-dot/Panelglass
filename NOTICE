@@ -223,6 +223,16 @@ Qwen2.5-1.5B-Instruct (Apache-2.0) and
 Gemma 4 E2B (Gemma Terms of Use). Libraries are listed in
 gradle/libs.versions.toml and keep their own licences.
 
+en_PP-OCRv5_mobile_rec (optional experimental English caption/title recogniser)
+  Downloaded only when the user asks in Settings; not included in this repository.
+  PaddlePaddle/en_PP-OCRv5_mobile_rec_onnx, revision 3fafbc3,
+  https://huggingface.co/PaddlePaddle/en_PP-OCRv5_mobile_rec_onnx
+  inference.onnx (7,848,423 bytes)
+  SHA-256 b5f833dfc5d0eb71da397b4efa06ebeee9b431b690a47d6af40d77d8eabc557f
+  inference.yml (3,964 bytes; matching character dictionary)
+  SHA-256 27e91d0582f40168aa218303c76e184bc78fa7a5d105aad0cfbad8458b441067
+  Copyright (c) PaddlePaddle Authors. Licensed under the Apache License, Version 2.0.
+
 -------------------------------------------------------------------------------
 Block lists fetched at runtime (not included in this repository or the app)
 The app downloads these on the user's device, directly from each project, and

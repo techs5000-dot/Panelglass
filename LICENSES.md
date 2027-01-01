@@ -18,6 +18,8 @@ formal notices, with each file's path, revision and SHA-256, are in [NOTICE](NOT
 - **Qwen 2.5 1.5B Instruct**, by the Qwen team, Alibaba Cloud: Apache License 2.0.
 - **Gemma 4 E2B**, by Google: [Gemma Terms of Use](https://ai.google.dev/gemma/terms).
 - **manga-ocr**, by Maciej Budyś (ONNX export by l0wgear): Apache License 2.0.
+- **en_PP-OCRv5_mobile_rec**, by the PaddlePaddle Authors: Apache License 2.0.
+  https://huggingface.co/PaddlePaddle/en_PP-OCRv5_mobile_rec_onnx
 - **LaMa** (Carve/LaMa-ONNX): Apache License 2.0.
 - **ML Kit language packs**, by Google: [ML Kit Terms](https://developers.google.com/ml-kit/terms).
 

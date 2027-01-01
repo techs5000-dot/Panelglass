@@ -26,6 +26,7 @@ import com.smnexstudio.panelglass.core.engine.mt.GoogleTranslateEngine
 import com.smnexstudio.panelglass.core.engine.mt.LanguagePackStore
 import com.smnexstudio.panelglass.core.engine.mt.PackManager
 import com.smnexstudio.panelglass.core.engine.mt.PairTranslator
+import com.smnexstudio.panelglass.core.ocr.EnglishOcrStore
 import com.smnexstudio.panelglass.core.ocr.LamaStore
 import com.smnexstudio.panelglass.core.ocr.MangaOcrStore
 import kotlinx.serialization.json.Json
@@ -77,7 +78,7 @@ internal class SettingsRig(private val context: Context) {
         val packs = LanguagePackStore().apply { manager = NoPacks }
         return models.keep(SettingsViewModel(
             settings, history, registry, gemini, context, ModelStores(context, downloads), packs,
-            MangaOcrStore(context, downloads), LamaStore(context, downloads), studio, AppUpdates(context, downloads, settings),
+            MangaOcrStore(context, downloads), EnglishOcrStore(context, downloads), LamaStore(context, downloads), studio, AppUpdates(context, downloads, settings),
             patchCache, glossary, object : BlockListUpdater {
                 override suspend fun updateNow(): Boolean { blockListUpdates++; return blockListsUpdate }
             },

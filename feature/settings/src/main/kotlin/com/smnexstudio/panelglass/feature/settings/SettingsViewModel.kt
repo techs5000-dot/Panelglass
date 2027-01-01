@@ -32,6 +32,7 @@ import com.smnexstudio.panelglass.core.engine.local.LocalModel
 import com.smnexstudio.panelglass.core.engine.local.ModelStores
 import dagger.hilt.android.qualifiers.ApplicationContext
 import com.smnexstudio.panelglass.core.engine.mt.LanguagePackStore
+import com.smnexstudio.panelglass.core.ocr.EnglishOcrStore
 import com.smnexstudio.panelglass.core.ocr.MangaOcrStore
 import com.smnexstudio.panelglass.core.ocr.LamaStore
 import com.smnexstudio.panelglass.core.engine.mt.PackState
@@ -162,6 +163,7 @@ class SettingsViewModel @Inject constructor(
     private val modelStores: ModelStores,
     private val packStore: LanguagePackStore,
     private val mangaOcrStore: MangaOcrStore,
+    private val englishOcrStore: EnglishOcrStore,
     private val lamaStore: LamaStore,
     private val studio: StudioRepository,
     private val updates: AppUpdates,
@@ -179,6 +181,8 @@ class SettingsViewModel @Inject constructor(
     /** Engines of on-device models this phone cannot hold. */
     val hiddenEngines: Set<EngineId> = LocalModel.entries.filter { it !in localModels }.map { it.engineId }.toSet()
     val mangaOcrState: StateFlow<ModelState> = mangaOcrStore.state
+    /** Optional experimental English PP-OCR recogniser; ML Kit remains the default. */
+    val englishOcrState: StateFlow<ModelState> = englishOcrStore.state
     /** LaMa, the Studio's cleanup model; offered only on phones with the memory for it. */
     val lamaState: StateFlow<ModelState> = lamaStore.state
     val lamaFits: Boolean get() = lamaStore.fitsThisPhone
@@ -396,7 +400,7 @@ class SettingsViewModel @Inject constructor(
      */
     val storage: StateFlow<StorageSummary?> = combine(
         measured,
-        combine((modelStates.values + mangaOcrState + lamaState).toList()) { states -> states.sumOf { (it as? ModelState.Ready)?.sizeBytes ?: 0L } },
+        combine((modelStates.values + mangaOcrState + englishOcrState + lamaState).toList()) { states -> states.sumOf { (it as? ModelState.Ready)?.sizeBytes ?: 0L } },
         packState,
     ) { m, models, packs ->
         m ?: return@combine null
@@ -504,6 +508,9 @@ class SettingsViewModel @Inject constructor(
     fun downloadMangaOcr() = mangaOcrStore.download()
     fun cancelMangaOcr() = mangaOcrStore.cancel()
     fun deleteMangaOcr() = mangaOcrStore.delete()
+    fun downloadEnglishOcr() = englishOcrStore.download()
+    fun cancelEnglishOcr() = englishOcrStore.cancel()
+    fun deleteEnglishOcr() = englishOcrStore.delete()
     fun downloadLama() = lamaStore.download()
     fun cancelLama() = lamaStore.cancel()
     fun deleteLama() = lamaStore.delete()

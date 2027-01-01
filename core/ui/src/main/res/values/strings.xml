@@ -219,6 +219,9 @@
     <string name="model_manga_ocr">Japanese manga OCR</string>
     <string name="model_manga_ready">used for Japanese bubbles</string>
     <string name="model_manga_missing">reads vertical Japanese bubbles far better than the default</string>
+    <string name="model_english_ocr">English captions OCR (experimental)</string>
+    <string name="model_english_ocr_ready">second reader for English captions and titles; ML Kit stays the default</string>
+    <string name="model_english_ocr_missing">optional PP-OCRv5 reader for English captions and titles</string>
     <string name="model_missing">%1$s · not on this device · %2$s</string>
     <!-- %2$s is a status such as "downloading", %3$s and %4$s are sizes such as "120 MB" -->
     <string name="model_downloading">%1$s · %2$s · %3$s of %4$s · continues in the background</string>

@@ -35,7 +35,8 @@ import javax.inject.Singleton
  * near-duplicates are collapsed by IoU. If the model cannot be loaded the page falls back to ML Kit alone.
  *
  * Recognition targets are the text boxes; a balloon with no text box inside is read whole. Japanese
- * crops go to manga-ocr when it is installed, ML Kit otherwise.
+ * crops go to manga-ocr when it is installed, ML Kit otherwise. The optional English PP-OCR recogniser is
+ * only a second path for English free text (captions/titles/signs) and weak ML Kit readings.
  */
 @Singleton
 class ComicTextDetector @Inject constructor(
@@ -43,6 +44,7 @@ class ComicTextDetector @Inject constructor(
     private val mlKit: MlKitTextDetector,
     private val mlKitCrops: MlKitCropRecognizer,
     private val mangaOcr: MangaOcrRecognizer,
+    private val englishPpOcr: EnglishPpOcrRecognizer,
     private val missed: MissedTextDetector,
 ) : TextDetector {
 
@@ -86,6 +88,7 @@ class ComicTextDetector @Inject constructor(
             if (!recognizers) return@withContext
             mlKit.warmUp(lang)
             if (lang == Lang.JA) mangaOcr.warmUp()
+            if (lang == Lang.EN) englishPpOcr.warmUp()
         }
     }
 
@@ -144,6 +147,7 @@ class ComicTextDetector @Inject constructor(
         // balloon and be read whole), then the ones the caller will discard are left unread.
         val targets = recognitionTargets(boxes).filterNot(skipRead)
         val rejected = ArrayList<TextBox>()
+        var ppOcrWins = 0
         for (target in targets) {
             val box = target.bbox
             val pad = (maxOf(box.width, box.height) * CROP_PAD).toInt().coerceAtLeast(2)
@@ -151,7 +155,19 @@ class ComicTextDetector @Inject constructor(
             if (r.width < 4 || r.height < 4) continue
             val crop = Bitmap.createBitmap(bitmap, r.left, r.top, r.width, r.height)
             try {
-                val read = recognizer.recognize(crop, lang)
+                var read = recognizer.recognize(crop, lang)
+                // Experimental English second path, only after the user downloads the model in Settings.
+                // Free text is where captions/titles live; enclosed dialogue stays on ML Kit unless its
+                // reading is weak. PP-OCR must clear its own score gate before it can replace anything.
+                if (lang == Lang.EN && englishPpOcr.isAvailable &&
+                    (target.kind == BoxKind.TEXT_FREE || OcrReadingChoice.needsContrast(read))
+                ) {
+                    val ppRead = englishPpOcr.recognize(crop, lang)
+                    if (EnglishPpOcr.preferPpOcr(read, ppRead, freeText = target.kind == BoxKind.TEXT_FREE)) {
+                        read = ppRead
+                        ppOcrWins++
+                    }
+                }
                 // manga-ocr writes Japanese for any crop. A free-text box it is unsure of is speed lines, art or small
                 // print read as words (かかし, ン!! as sound effects): the box goes, so nothing is translated or erased
                 // there. Balloon text is always kept (every real balloon measured ≥ 0.87).
@@ -183,7 +199,7 @@ class ComicTextDetector @Inject constructor(
         }
         android.util.Log.i(
             TAG, "boxes=${boxes.size} (bubble=${boxes.count { it.kind == BoxKind.BUBBLE }} text=${boxes.count { it.kind == BoxKind.TEXT_BUBBLE }} " +
-                "free=${boxes.count { it.kind == BoxKind.TEXT_FREE }}, +${extra.size} missed in ${missedMs}ms; detect ${detectMs}ms, first pass ${primaryMs}ms) read=${targets.size} lines=$fromCrops via ${if (recognizer === mangaOcr) "manga-ocr" else "mlkit"} " +
+                "free=${boxes.count { it.kind == BoxKind.TEXT_FREE }}, +${extra.size} missed in ${missedMs}ms; detect ${detectMs}ms, first pass ${primaryMs}ms) read=${targets.size} lines=$fromCrops via ${if (recognizer === mangaOcr) "manga-ocr" else "mlkit"} ppocrWins=$ppOcrWins " +
                 "in ${ocrMs}ms +${lines.size - fromCrops} backstop, ${rejected.size} unsure free-text read dropped",
         )
         PageDetection(lines, kept)
@@ -260,7 +276,7 @@ class ComicTextDetector @Inject constructor(
 
     override fun close() {
         runCatching { session?.close() }; session = null; initialized = false
-        mlKit.close(); mangaOcr.close(); missed.close()
+        mlKit.close(); mangaOcr.close(); englishPpOcr.close(); missed.close()
     }
 
     companion object {

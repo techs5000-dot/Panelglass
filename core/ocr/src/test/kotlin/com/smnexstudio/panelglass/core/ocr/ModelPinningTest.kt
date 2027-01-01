@@ -1,15 +1,23 @@
 package com.smnexstudio.panelglass.core.ocr
 
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
-/** manga-ocr and LaMa download from https URLs pinned to the commit their SHA-256s belong to, never a branch. */
+/** Downloaded OCR/inpainting models use https URLs pinned to a revision and checked by SHA-256. */
 class ModelPinningTest {
     private val pinnedBase = Regex("""^https://huggingface\.co/[^/]+/[^/]+/resolve/[0-9a-f]{40}$""")
 
     @Test fun mangaOcrIsPinnedToACommit() {
         assertTrue(pinnedBase.matches(MangaOcrStore.BASE), MangaOcrStore.BASE)
         assertTrue(MangaOcrStore.MIN_ENCODER + MangaOcrStore.MIN_DECODER + MangaOcrStore.MIN_VOCAB < MangaOcrStore.EXPECTED_BYTES)
+    }
+
+    @Test fun englishPpOcrIsPinnedWithItsHashes() {
+        assertTrue(EnglishOcrStore.BASE.startsWith("https://huggingface.co/PaddlePaddle/en_PP-OCRv5_mobile_rec_onnx/resolve/"))
+        assertTrue(Regex("[0-9a-f]{64}").matches(EnglishOcrStore.MODEL_SHA256))
+        assertTrue(Regex("[0-9a-f]{64}").matches(EnglishOcrStore.DICTIONARY_SHA256))
+        assertEquals(7_852_387L, EnglishOcrStore.EXPECTED_BYTES)
     }
 
     @Test fun lamaIsPinnedToACommitWithItsHash() {
