@@ -109,7 +109,7 @@ class PageCleaner @Inject constructor(private val eraser: TextEraser, private va
             // on a pale-yellow panel was masked in a yellow that read as a painted block). The ring just outside the
             // box is the ground the lettering sat on.
             val color = ringColor(crop, cropRect, box) ?: (region.bgColor or 0xFF000000.toInt())
-            maskFlat(out, box, color, allowed)
+            maskFlat(out, box, color) { x, y -> allowed(x, y) }
         }
     }
 
