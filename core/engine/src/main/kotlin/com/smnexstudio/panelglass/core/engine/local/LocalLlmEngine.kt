@@ -305,8 +305,8 @@ object LocalPrompt {
         append("same numbers, one per line, nothing else.\n")
         append("Dialogue: short natural ").append(tgt).append(" that fits a speech bubble. ")
         // No sample sound words here: a small model copied them ("THUD", "SLAM", "BOOM") into ordinary dialogue.
-        append("Lines are one page in reading order. Only lines marked (SFX) are sound effects; translate those as a short ").append(tgt).append(" sound word. ")
-        append("(CAPTION)=narration, (TITLE)/(SIGN)=short label, never dialogue; never copy the role marker into the translation, and name each label once without explanatory repetition. ")
+        append("Lines are one page in reading order. Only (SFX) lines are sound effects; render those as a short ").append(tgt).append(" sound word. ")
+        append("(CAPTION)=narration, (TITLE)/(SIGN)=short label, never dialogue; omit role markers and name each label once. ")
         append("Translate every line completely, captions and labels too: keep every clause, negation, number and name, ")
         append("never drop meaning to shorten and never invent meaning. ")
         append("Proper names (people, organisations, places, aliases, codenames) are names, not meanings: write them in ")
