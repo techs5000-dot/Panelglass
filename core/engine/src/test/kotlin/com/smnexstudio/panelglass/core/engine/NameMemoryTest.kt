@@ -254,7 +254,7 @@ class NameMemoryTest {
         for (prompt in listOf(LlmContract.systemPrompt(req), LocalPrompt.system(req), LocalPrompt.plain(req.items[0], req).system)) {
             assertTrue(prompt.contains("names, not meanings"), prompt)
             assertTrue(prompt.contains("never translate what a name means"), prompt)
-            assertTrue(prompt.contains("spoken word", ignoreCase = true) || prompt.contains("one spoken word"), prompt)
+            assertTrue(prompt.contains("spoken word", ignoreCase = true) || prompt.contains("word it is said as"), prompt)
             assertTrue(prompt.contains("Mockingbird"), prompt)
         }
         assertTrue(LlmContract.systemPrompt(req).contains("captions, labels", ignoreCase = true))
