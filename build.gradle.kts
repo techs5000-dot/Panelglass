@@ -64,17 +64,23 @@ subprojects {
 // through Gradle instead (cached by setup-gradle, retried by Gradle), copy them to one directory, and
 // point every test JVM at it offline. Versions match Robolectric 4.14.1: SDK 34 (@Config level) and
 // SDK 35 (targetSdk for tests without one). Bump both with the Robolectric version in libs.versions.toml.
-val robolectricAndroidAll by configurations.creating {
+// One configuration per jar: both are the same module at different versions, so a single
+// configuration would conflict-resolve down to only the newest.
+val robolectricAndroidAll34 by configurations.creating {
+    isCanBeConsumed = false
+    isTransitive = false
+}
+val robolectricAndroidAll35 by configurations.creating {
     isCanBeConsumed = false
     isTransitive = false
 }
 dependencies {
-    robolectricAndroidAll("org.robolectric:android-all-instrumented:14-robolectric-10818077-i7")
-    robolectricAndroidAll("org.robolectric:android-all-instrumented:15-robolectric-12650502-i7")
+    robolectricAndroidAll34("org.robolectric:android-all-instrumented:14-robolectric-10818077-i7")
+    robolectricAndroidAll35("org.robolectric:android-all-instrumented:15-robolectric-12650502-i7")
 }
 val robolectricDepsDir = layout.buildDirectory.dir("robolectric-deps")
 val prefetchRobolectricDeps = tasks.register<Sync>("prefetchRobolectricDeps") {
-    from(robolectricAndroidAll)
+    from(robolectricAndroidAll34, robolectricAndroidAll35)
     into(robolectricDepsDir)
     doLast {
         val jars = robolectricDepsDir.get().asFile.listFiles()?.map { it.name } ?: emptyList()
