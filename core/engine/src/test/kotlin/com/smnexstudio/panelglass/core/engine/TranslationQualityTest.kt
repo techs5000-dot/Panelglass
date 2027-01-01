@@ -91,6 +91,46 @@ class TranslationQualityTest {
     }
 
     @Test
+    fun repeatedWordInsideOneLineIsCollapsedAndFlagged() {
+        // Ahmed's defect: one word said twice inside the same line, not two blocks sharing a line.
+        assertEquals(
+            "خليك منتبه.",
+            TranslationQuality.collapseRepeatedWords("Stay sharp.", "خليك منتبه منتبه."),
+        )
+        assertEquals(
+            "خليك منتبه دلوقتي",
+            TranslationQuality.collapseRepeatedWords("Stay sharp now.", "خليك منتبه خليك منتبه دلوقتي"),
+        )
+        assertEquals(
+            "لا!",
+            TranslationQuality.collapseRepeatedWords("No!", "لا، لا!"),
+        )
+        val issues = TranslationQuality.inspect(
+            listOf(item(0, RegionKind.ENCLOSED, "Stay sharp.")),
+            mapOf(0 to "خليك منتبه منتبه."),
+            src = Lang.EN, tgt = Lang.AR,
+        )
+        assertTrue(TranslationQuality.Issue.REPEATED_WORD in issues.getValue(0))
+    }
+
+    @Test
+    fun intentionalRepetitionInTheSourceIsKept() {
+        assertEquals(
+            "لا، لا!",
+            TranslationQuality.collapseRepeatedWords("No, no!", "لا، لا!"),
+        )
+        assertEquals(
+            "استنى، استنى!",
+            TranslationQuality.collapseRepeatedWords("Wait, wait!", "استنى، استنى!"),
+        )
+        // No repeat at all: untouched.
+        assertEquals(
+            "خليك منتبه يا ماي.",
+            TranslationQuality.collapseRepeatedWords("Stay sharp, May.", "خليك منتبه يا ماي."),
+        )
+    }
+
+    @Test
     fun gatePassesACleanPageAndFlagsRunawayLength() {
         val items = listOf(
             item(0, RegionKind.CAPTION, "STAMFORD, CONNECTICUT."),

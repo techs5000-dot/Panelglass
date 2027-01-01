@@ -26,6 +26,7 @@ object TranslationQuality {
         LATIN_REMAINS(true),
         NAME_MISMATCH(true),
         DUPLICATE(true),
+        REPEATED_WORD(true),
         TOO_LONG(true),
         OUT_OF_BOUNDS(false),
         TOO_SMALL(false),
@@ -140,6 +141,7 @@ object TranslationQuality {
                 if (TranslationEcho.isEcho(source, out, src, tgt, item.kind, glossary)) flag(item.i, Issue.ECHO)
                 if (tgt == Lang.AR && latinRemains(out, glossary)) flag(item.i, Issue.LATIN_REMAINS)
                 if (nameMismatch(source, out, glossary)) flag(item.i, Issue.NAME_MISMATCH)
+                if (collapseRepeatedWords(source, out) != out) flag(item.i, Issue.REPEATED_WORD)
                 val budget = if (item.maxChars > 0) item.maxChars else maxChars(item.role, source)
                 if (source.isNotBlank() && out.length > budget * 2) flag(item.i, Issue.TOO_LONG)
             }
@@ -151,6 +153,58 @@ object TranslationQuality {
             }
         }
         return issues
+    }
+
+    /**
+     * One copy of an immediately repeated word/short phrase inside a single answer ("منتبه منتبه",
+     * "خليك منتبه خليك منتبه") — the defect Ahmed sees as a word said twice in one line. The old gate
+     * only caught the same whole translation lettered into two blocks, so this slipped through. When the
+     * source itself repeats a word ("No, no!", "Wait, wait!") the repetition is the dialogue's own
+     * emphasis and the answer is left untouched.
+     */
+    fun collapseRepeatedWords(source: String, output: String): String {
+        if (output.isBlank() || hasAdjacentRepeat(source)) return output
+        var text = output
+        while (true) {
+            val tokens = wordTokens(text)
+            var cut: IntRange? = null
+            outer@ for (start in tokens.indices) {
+                for (len in minOf(3, (tokens.size - start) / 2) downTo 1) {
+                    val first = tokens.subList(start, start + len)
+                    val second = tokens.subList(start + len, start + 2 * len)
+                    if (first.map { it.normalised } != second.map { it.normalised }) continue
+                    if (len == 1 && first[0].normalised.length < 2) continue
+                    if (len > 1 && first.sumOf { it.normalised.length } < 6) continue
+                    // Drop from just after the first copy to the end of the second, keeping any
+                    // punctuation that followed the repeat ("منتبه منتبه." -> "منتبه.").
+                    cut = first.last().end until second.last().end
+                    break@outer
+                }
+            }
+            val range = cut ?: return text
+            text = text.removeRange(range).replace(Regex("\\s+([،؟؛.!…:])"), "$1").trim()
+        }
+    }
+
+    private class WordToken(val start: Int, val end: Int, val normalised: String)
+
+    private fun wordTokens(text: String): List<WordToken> =
+        Regex("""[\p{L}\p{N}]+(?:['’][\p{L}]+)?""").findAll(text).map {
+            WordToken(it.range.first, it.range.last + 1, normaliseWord(it.value))
+        }.toList()
+
+    private fun normaliseWord(word: String): String =
+        word.lowercase().replace(Regex("[\\u064B-\\u065F\\u0670\\u0640]"), "")
+
+    /** The source repeats a word/phrase back-to-back itself, so a repeated answer may be faithful. */
+    private fun hasAdjacentRepeat(text: String): Boolean {
+        val tokens = wordTokens(text).map { it.normalised }
+        for (start in tokens.indices) {
+            for (len in minOf(3, (tokens.size - start) / 2) downTo 1) {
+                if (tokens.subList(start, start + len) == tokens.subList(start + len, start + 2 * len)) return true
+            }
+        }
+        return false
     }
 
     /** English words left standing inside an Arabic answer (a kept name from the glossary is allowed). */

@@ -67,9 +67,12 @@ object EnglishPpOcr {
             }
             val leftWords = joined.split(' ')
             val rightWords = part.split(' ')
+            // The same overlap word read with different case/punctuation by each segment
+            // ("CONNECTICUT," / "connecticut") is still one word, not two in the joined line.
+            fun key(word: String) = word.lowercase().trim { !it.isLetterOrDigit() }
             var overlapWords = 0
             for (n in min(leftWords.size, rightWords.size) downTo 1) {
-                if (leftWords.takeLast(n) == rightWords.take(n)) {
+                if (leftWords.takeLast(n).map(::key) == rightWords.take(n).map(::key)) {
                     overlapWords = n
                     break
                 }

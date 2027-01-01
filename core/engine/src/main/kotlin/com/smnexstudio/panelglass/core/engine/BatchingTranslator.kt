@@ -275,7 +275,12 @@ class BatchingTranslator @Inject constructor(
                     val text = raw?.trim().orEmpty()
                     if (text.isBlank()) return ""
                     val source = batch[idx].item.text.ifBlank { result[idx]?.source.orEmpty() }
-                    return if (tgt == Lang.AR) NameMemory.arabicPunctuation(NameMemory.enforce(source, text, allGlossary)) else text
+                    val enforced = if (tgt == Lang.AR) {
+                        NameMemory.arabicPunctuation(NameMemory.enforce(source, text, allGlossary))
+                    } else text
+                    // A word said twice in one line is collapsed here, deterministically, instead of
+                    // spending a retry on it; a source that repeats itself keeps its emphasis.
+                    return TranslationQuality.collapseRepeatedWords(source, enforced)
                 }
                 fun gate(): Map<Int, List<TranslationQuality.Issue>> = TranslationQuality.inspect(
                     items = items,

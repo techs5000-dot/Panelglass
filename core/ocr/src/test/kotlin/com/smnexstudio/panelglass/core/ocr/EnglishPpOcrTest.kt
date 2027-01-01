@@ -29,6 +29,11 @@ class EnglishPpOcrTest {
             "BOBBI MORSE (A.K.A. MOCKINGBIRD)",
             EnglishPpOcr.joinSegments(listOf("BOBBI MORSE (A.K.A.", "(A.K.A. MOCKINGBIRD)")),
         )
+        // The overlap word read with different case/punctuation is still one word in the line.
+        assertEquals(
+            "STAMFORD, CONNECTICUT,",
+            EnglishPpOcr.joinSegments(listOf("STAMFORD, CONNECTICUT,", "connecticut.")),
+        )
     }
 
     @Test
