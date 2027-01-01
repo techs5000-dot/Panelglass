@@ -235,8 +235,16 @@ object NameMemory {
             // spelling with stray Arabic letters glued on ("شيلدو" for "شيلد") is a near-miss
             // the model invented, and the remembered spelling replaces the whole token.
             out = joinSeparatedRendering(out, rendering)
+            if (acronymLetters(term) != null) out = correctAcronymSpokenForm(out, rendering)
             out = correctArabicNearMiss(out, rendering)
             out = collapseDuplicatedRendering(source, term, out, rendering)
+            if (acronymLetters(term) != null) {
+                // "وكيلة شيلد، وكيلة ميليندا ماي": one AGENT in the source, said twice.
+                out = out.replace(
+                    Regex("""(وكيلة|وكيل)\s+""" + Regex.escape(rendering.trim()) + """\s*[,،]\s*\1\s+"""),
+                    "$1 ${rendering.trim()} ",
+                )
+            }
             if (rendering in out) continue
             out = replaceTerm(out, term, rendering)
             // "Melinda May" remembered, but the model wrote only "May": the surname alone is the name.
@@ -278,10 +286,11 @@ object NameMemory {
             val first = matches.first()
             val afterFirst = out.substring(first.range.last + 1)
             // "شيلد وكالة شيلد …": the standalone copy before the organisation phrase is the expansion.
-            val dropFirst = Regex("""^\s+(?:وكالة|هيئة|منظمة|منظمه)\s+""" + Regex.escape(r) + """(?!$letter)""")
+            val dropFirst = Regex("""^\s*[,،]?\s*(?:وكالة|هيئة|منظمة|منظمه|وكيلة|وكيل)\s+""" + Regex.escape(r) + """(?!$letter)""")
                 .containsMatchIn(afterFirst)
             out = if (dropFirst) {
-                out.removeRange(first.range.first, first.range.last + 1).replace(Regex("^\\s+"), "")
+                out.removeRange(first.range.first, first.range.last + 1)
+                    .replace(Regex("^\\s*[,،]\\s*"), "").replace(Regex("^\\s+"), "")
             } else {
                 val last = matches.last()
                 var start = last.range.first
@@ -332,6 +341,34 @@ object NameMemory {
         val letter = """[ء-يٮ-ۓ]"""
         return Regex("""(?<!$letter)""" + Regex.escape(r) + """$letter{1,2}(?!$letter)""")
             .replace(text, Regex.escapeReplacement(r))
+    }
+
+
+    /**
+     * An acronym Gemma spelled by its letter names or by ear ("ش.د.إ.ل.د", "شللودو" for the
+     * remembered "شيلد") is the same name, not a new one. TranslationEcho only rejects Latin
+     * source left standing; it cannot see an Arabic spoken form. Compare consonant skeletons
+     * (vowel letters dropped, doubles collapsed) and restore the remembered spelling.
+     */
+    private fun correctAcronymSpokenForm(text: String, rendering: String): String {
+        val r = rendering.trim()
+        if (r.isEmpty() || r.any { it.isWhitespace() }) return text
+        fun skeleton(word: String): String {
+            val consonants = word.filter { it in 'ء'..'ي' && it !in "اإآويىة" }
+            return consonants.fold(StringBuilder()) { acc, c ->
+                if (acc.isEmpty() || acc.last() != c) acc.append(c)
+                acc
+            }.toString()
+        }
+        val wanted = skeleton(r)
+        if (wanted.length < 2) return text
+        var out = Regex("""(?<![ء-ي])(?:[ء-ي][.·]\s*){2,}[ء-ي]\.?(?![ء-ي])""").replace(text) { m ->
+            if (skeleton(m.value) == wanted) r else m.value
+        }
+        out = Regex("""(?<![ء-ي])[ء-ي]{3,}(?![ء-ي])""").replace(out) { m ->
+            if (m.value != r && skeleton(m.value) == wanted) r else m.value
+        }
+        return out
     }
 
     /** [rendering] lettered with spaces between its letters ("ش ي ل د") joined back to the remembered spelling. */

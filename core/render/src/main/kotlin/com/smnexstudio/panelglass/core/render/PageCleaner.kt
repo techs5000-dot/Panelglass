@@ -96,7 +96,9 @@ class PageCleaner @Inject constructor(private val eraser: TextEraser, private va
             val color = region.bgColor or 0xFF000000.toInt()
             val pad = if (b.kind == RegionKind.ENCLOSED) RegionRenderer.maskPad(region.fontSizePx, region.bbox)
                 else max(RegionRenderer.maskPad(region.fontSizePx, region.bbox), (region.fontSizePx * 0.75f).roundToInt())
-            val box = region.bbox.inflate(pad).clamp(out.width, out.height)
+            // Erase refused: the mask must cover the whole caption footprint, not only the OCR
+            // box, or the Arabic is lettered over the residue outside it.
+            val box = if (b.kind == RegionKind.ENCLOSED) region.bbox.inflate(pad).clamp(out.width, out.height) else footprint
             for (y in box.top until box.bottom) for (x in box.left until box.right) {
                 if (allowed(x, y)) out.set(x, y, color)
             }

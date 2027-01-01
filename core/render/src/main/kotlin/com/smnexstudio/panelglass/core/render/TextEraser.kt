@@ -115,6 +115,10 @@ class TextEraser(
             if (fillMask[x, y] || edge) { out.set(x, y, bg); filled++ }
         }
         if (filled == 0) return eraseFree(crop, cropRect, region)
+        // Post-erase verification: 60% ink coverage used to count as erased, leaving the other
+        // 40% as English residue under the Arabic. Any substantial unchanged ink inside the
+        // text box sends this to the free-text path, and ultimately to a footprint mask.
+        if (residualShare(crop, out, fillMask) > MAX_RESIDUAL_SHARE) return eraseFree(crop, cropRect, region)
         return EraseResult(out, true, holes, EraseResult.Method.CONTAINER_FILL)
     }
 
@@ -164,6 +168,9 @@ class TextEraser(
             val color = meanColor(crop, ring)
             val out = crop.copy()
             for (y in 0 until crop.height) for (x in 0 until crop.width) if (glyphDil[x, y]) out.set(x, y, color)
+            if (residualShare(crop, out, glyphDil) > MAX_RESIDUAL_SHARE) {
+                return EraseResult(crop, false, glyph, EraseResult.Method.REJECTED_SMEAR)
+            }
             return EraseResult(out, true, glyph, EraseResult.Method.HALO_FILL)
         }
 
@@ -179,7 +186,10 @@ class TextEraser(
         val varRatio = inside.variance / maxOf(1f, around.variance)
         val meanRatio = inside.mean / maxOf(1f, around.mean)
         val smeared = varRatio > SMEAR_RATIO_MAX || (around.mean > TEXTURED_MEAN && (meanRatio < SMEAR_RATIO_MIN || varRatio < SMEAR_VAR_LOSS))
-        return if (smeared) EraseResult(crop, false, glyph, EraseResult.Method.REJECTED_SMEAR)
+        // Texture statistics alone can pass while glyph pixels remain unchanged. Verify the
+        // actual footprint: substantial unchanged ink is residue, not a successful erase.
+        val residual = residualShare(crop, out, glyphDil) > MAX_RESIDUAL_SHARE
+        return if (smeared || residual) EraseResult(crop, false, glyph, EraseResult.Method.REJECTED_SMEAR)
         else EraseResult(out, true, glyph, EraseResult.Method.INPAINT)
     }
 
@@ -254,9 +264,12 @@ class TextEraser(
             }
             val height = maxY - minY + 1
             val width = maxX - minX + 1
-            val glyphSized = height <= max(12, (region.fontSizePx * 2.2f).roundToInt()) &&
+            // Outside the box, only letter-sized components join: a missed second line has
+            // glyph height, while art/noise specks near the box do not. Without the lower
+            // bound the expanded search swallowed busy art and broke the halo/smear gates.
+            val glyphSized = height in max(6, (region.fontSizePx * 0.35f).roundToInt())..max(12, (region.fontSizePx * 2.2f).roundToInt()) &&
                 width <= max(local.width, (region.fontSizePx * 4f).roundToInt()) &&
-                component.size <= max(64, local.width * local.height / 2)
+                component.size in max(12, (region.fontSizePx * 1.5f).roundToInt())..max(64, local.width * local.height / 2)
             if (touchesBox || (touchesNear && glyphSized)) {
                 for (at in component) full.set(at % gray.width, at / gray.width, true)
             }
@@ -267,6 +280,17 @@ class TextEraser(
     /** How far outside the tight text box glyph ink is still the same lettering: a quarter glyph, capped. */
     internal fun searchReach(fontSizePx: Float): Int =
         max(glyphDilate, (fontSizePx * SEARCH_OF_GLYPH).roundToInt()).coerceAtMost(MAX_SEARCH_PX)
+
+    /** Share of [mask] pixels the erase left byte-identical to the source lettering. */
+    private fun residualShare(crop: Raster, out: Raster, mask: GlyphMask): Float {
+        var total = 0
+        var residual = 0
+        for (y in 0 until crop.height) for (x in 0 until crop.width) if (mask[x, y]) {
+            total++
+            if (out[x, y] == crop[x, y]) residual++
+        }
+        return if (total == 0) 0f else residual.toFloat() / total
+    }
 
     // ---- helpers ----------------------------------------------------------------------------
 
@@ -314,14 +338,16 @@ class TextEraser(
         max(glyphDilate, (fontSizePx * OUTLINE_OF_GLYPH).roundToInt()).coerceAtMost(MAX_OUTLINE_PX)
 
     companion object {
-        /** A lettering outline is about this fraction of the glyph height (7–8 px at the 93 px narration measured). */
-        const val OUTLINE_OF_GLYPH = 0.08f
-        const val MAX_OUTLINE_PX = 12
+        /** A lettering outline is about this fraction of the glyph height (large display titles carry a proportionally thicker outline than small narration). */
+        const val OUTLINE_OF_GLYPH = 0.12f
+        const val MAX_OUTLINE_PX = 24
         /** Glyph ink this fraction of the glyph height outside the tight box is still the same lettering. */
-        const val SEARCH_OF_GLYPH = 0.25f
-        const val MAX_SEARCH_PX = 20
+        const val SEARCH_OF_GLYPH = 0.35f
+        const val MAX_SEARCH_PX = 32
+        /** Share of unchanged glyph pixels allowed after an erase before it counts as residue. */
+        const val MAX_RESIDUAL_SHARE = 0.08f
         /** Share of the ink inside the text box the container fill must cover to count as an erase. */
-        const val MIN_INK_COVERED = 0.6f
+        const val MIN_INK_COVERED = 0.9f
         const val SMEAR_RATIO_MAX = 2.5f
         const val SMEAR_RATIO_MIN = 0.6f
         const val SMEAR_VAR_LOSS = 0.5f

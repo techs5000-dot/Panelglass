@@ -140,7 +140,13 @@ class RegionRenderer @Inject constructor(
         // The pad grows with the lettering: a fixed 2 px left caption glyph edges (and the second
         // line of a tight two-line label) showing beside the Arabic as English residue.
         val maskPad = maskPad(region.fontSizePx, region.bbox)
-        val maskBox = (widened?.let { region.bbox.union(it) } ?: region.bbox).inflate(maskPad).clamp(page.width, page.height)
+        // If erasing is refused, this mask is the only thing between the Arabic and the source
+        // residue: for lettering on art it covers the detector container footprint, not just
+        // the tight OCR box.
+        val maskFootprint = if (region.kind == RegionKind.ENCLOSED) region.bbox else (region.container ?: region.bbox)
+        val maskBox = (widened?.let { maskFootprint.union(it) } ?: maskFootprint)
+            .inflate(max(maskPad, (region.fontSizePx * 0.75f).toInt())).clamp(page.width, page.height)
+        cropRect = cropRect.union(maskBox.inflate(pad)).clamp(page.width, page.height)
 
         val crop = page.crop(cropRect)
         val wantErase = when (region.kind) {
