@@ -46,7 +46,9 @@ object TranslationQuality {
         val t = text.trim()
         if (t.isEmpty()) return false
         if (t.any { it in "?!;:" } || "..." in t) return false
-        return t.split(Regex("\\s+")).size <= 5
+        val letters = t.filter { it.isLetter() }
+        val shouted = letters.isNotEmpty() && letters.count { it.isUpperCase() } >= letters.length * 3 / 4
+        return shouted && t.split(Regex("\\s+")).size <= 6
     }
 
     /** Soft lettering budget: Arabic runs longer than English, a title must stay a title. */

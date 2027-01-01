@@ -77,7 +77,7 @@ class BatchingTranslatorTest {
     /** Answers every item in the prompt with `T:<text>`, whatever the batch shape, so batches may run in any order. */
     private class EchoRunner : LlmRunner {
         val prompts = ArrayList<String>()
-        private val item = Regex("(?m)^(\\d+): \\([A-Z]+\\) (.*)$")
+        private val item = Regex("(?m)^(\\d+): (?:\\([A-Z]+\\) )?(.*)$")
         override suspend fun complete(chat: ChatPrompt): String {
             synchronized(prompts) { prompts += chat.system + "\n" + chat.user }
             return item.findAll(chat.user).joinToString("\n") { m -> "${m.groupValues[1]}: T:${m.groupValues[2]}" }

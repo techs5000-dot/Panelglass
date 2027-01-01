@@ -236,7 +236,8 @@ class TranslationPipelineTest {
         run(bmp); awaitCached(bmp)
         assertFalse(run(bmp, c = cfg.copy(notes = "Keep honorifics.")).first.getOrThrow().fromCache)
         assertFalse(run(bmp, c = cfg.copy(glossary = mapOf("kou" to "Kou"))).first.getOrThrow().fromCache)
-        assertEquals(3, runner.calls)
+        // Three page translations plus one quality-gate re-ask of the echoed fake reply.
+        assertEquals(4, runner.calls)
     }
 
     @Test fun aHungEngineFailsItsImageWithTheWatchdog() = runBlocking<Unit> {

@@ -305,9 +305,8 @@ object LocalPrompt {
         append("same numbers, one per line, nothing else.\n")
         append("Dialogue: short natural ").append(tgt).append(" that fits a speech bubble. ")
         // No sample sound words here: a small model copied them ("THUD", "SLAM", "BOOM") into ordinary dialogue.
-        append("Lines are one page in reading order: use the whole page for pronouns and split sentences. ")
-        append("Only lines marked (SFX) are sound effects; translate those as a short ").append(tgt).append(" sound word. ")
-        append("(CAPTION) is narration, (TITLE)/(SIGN) is a short place/name label, never dialogue and never left untranslated. ")
+        append("Lines are one page in reading order. Only lines marked (SFX) are sound effects; translate those as a short ").append(tgt).append(" sound word. ")
+        append("(CAPTION)=narration, (TITLE)/(SIGN)=short label, never dialogue. ")
         append("Translate every line completely, captions and labels too: keep every clause, negation, number and name, ")
         append("never drop meaning to shorten and never invent meaning. ")
         append("Proper names (people, organisations, places, aliases, codenames) are names, not meanings: write them in ")
@@ -337,9 +336,9 @@ object LocalPrompt {
         }
     }
 
-    /** `i: (ROLE) text` per item, one per line, in reading order (a bubble's line breaks become spaces). */
+    /** `i: text` per item in reading order; non-dialogue roles are marked, dialogue stays plain. */
     fun payload(items: List<RegionItem>): String = items.joinToString("\n") {
-        "${it.i}: (${it.role.name}) " + oneLine(it.text)
+        "${it.i}: " + (if (it.role == com.smnexstudio.panelglass.core.model.TextRole.DIALOGUE) "" else "(${it.role.name}) ") + oneLine(it.text)
     }
 
     /**
