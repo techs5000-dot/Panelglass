@@ -49,7 +49,7 @@ object TranslationQuality {
      */
     fun stripInternalMarkers(output: String): String =
         output.replace(Regex("""(?i)[\[(]\s*(?:DIALOGUE|CAPTION|TITLE|SIGN|SFX|ENCLOSED|FREE|IN_SCENE)\s*[\])]\s*"""), "")
-            .replace(Regex("\s+([،؟؛.!…:])"), "$1").trim()
+            .replace(Regex("\\s+([،؟؛.!…:])"), "$1").trim()
 
     /** A leaked internal marker, or a remembered name lettered more times than the source mentions it. */
     fun hasMarkerOrDuplicatedName(source: String, output: String, glossary: Map<String, String>): Boolean {
@@ -58,7 +58,7 @@ object TranslationQuality {
             if (term.isBlank() || rendering.isBlank() || !mentions(source, term)) continue
             val allowed = maxOf(1, mentionCount(source, term))
             if (renderingOccurrences(output, rendering) > allowed) return true
-            val words = rendering.trim().split(Regex("\s+"))
+            val words = rendering.trim().split(Regex("\\s+"))
             if (words.size > 1) {
                 val surname = words.last()
                 val repeatedSurname = Regex(

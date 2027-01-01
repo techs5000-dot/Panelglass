@@ -175,7 +175,7 @@ object NameMemory {
         if (r.isEmpty()) return out
         val allowed = maxOf(1, TranslationQuality.mentionCount(source, term))
         // Full name followed by its surname again: "جيما سيمونز، سيمونز، دكتوراه".
-        val words = r.split(Regex("\s+"))
+        val words = r.split(Regex("\\s+"))
         if (words.size > 1 && allowed == 1) {
             val surname = words.last()
             out = Regex(
@@ -192,7 +192,7 @@ object NameMemory {
             val dropFirst = Regex("""^\s+(?:وكالة|هيئة|منظمة|منظمه)\s+""" + Regex.escape(r) + """(?!$letter)""")
                 .containsMatchIn(afterFirst)
             out = if (dropFirst) {
-                out.removeRange(first.range.first, first.range.last + 1).replace(Regex("^\s+"), "")
+                out.removeRange(first.range.first, first.range.last + 1).replace(Regex("^\\s+"), "")
             } else {
                 val last = matches.last()
                 var start = last.range.first
@@ -202,7 +202,7 @@ object NameMemory {
                 if (tail != null) start = tail.range.first
                 out.removeRange(start, last.range.last + 1)
             }
-            out = out.replace(Regex("\s{2,}"), " ").replace(Regex("\s+([،؟؛.!…:])"), "$1").trim()
+            out = out.replace(Regex("\\s{2,}"), " ").replace(Regex("\\s+([،؟؛.!…:])"), "$1").trim()
         }
         return out
     }
