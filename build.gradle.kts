@@ -63,7 +63,7 @@ subprojects {
 // cache, so one refused request on CI fails hundreds of tests before they start. Resolve the pinned jars
 // through Gradle instead (cached by setup-gradle, retried by Gradle), copy them to one directory, and
 // point every test JVM at it offline. Versions match Robolectric 4.14.1: SDK 34 (@Config level) and
-// SDK 35 (targetSdk for tests without one). Bump both with the Robolectric version in libs.versions.toml.
+// SDK 35 (targetSdk for tests without one) and SDK 31 (@Config level in some modules). Bump both with the Robolectric version in libs.versions.toml.
 // One configuration per jar: both are the same module at different versions, so a single
 // configuration would conflict-resolve down to only the newest.
 val robolectricAndroidAll34 by configurations.creating {
@@ -74,18 +74,23 @@ val robolectricAndroidAll35 by configurations.creating {
     isCanBeConsumed = false
     isTransitive = false
 }
+val robolectricAndroidAll31 by configurations.creating {
+    isCanBeConsumed = false
+    isTransitive = false
+}
 dependencies {
     robolectricAndroidAll34("org.robolectric:android-all-instrumented:14-robolectric-10818077-i7")
     robolectricAndroidAll35("org.robolectric:android-all-instrumented:15-robolectric-12650502-i7")
+    robolectricAndroidAll31("org.robolectric:android-all-instrumented:12-robolectric-7732740-i7")
 }
 val robolectricDepsDir = layout.buildDirectory.dir("robolectric-deps")
 val prefetchRobolectricDeps = tasks.register<Sync>("prefetchRobolectricDeps") {
-    from(robolectricAndroidAll34, robolectricAndroidAll35)
+    from(robolectricAndroidAll31, robolectricAndroidAll34, robolectricAndroidAll35)
     into(robolectricDepsDir)
     doLast {
         val jars = robolectricDepsDir.get().asFile.listFiles()?.map { it.name } ?: emptyList()
         println("Robolectric android-all jars: $jars")
-        check(jars.size == 2) { "Expected 2 android-all jars, got $jars" }
+        check(jars.size == 3) { "Expected 3 android-all jars, got $jars" }
     }
 }
 subprojects {
