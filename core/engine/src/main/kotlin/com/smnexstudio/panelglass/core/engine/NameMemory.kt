@@ -364,7 +364,7 @@ object NameMemory {
         if (wanted.length < 2) return text
         var out = Regex("""(?<![ء-ي])(?:[ء-ي][.·]\s*){2,}[ء-ي]\.?(?![ء-ي])""").replace(text) { m ->
             // Letter names arrive in acronym order (ش.د.إ.ل.د), not phonetic order (شيلد):
-            // the same consonant set is the same acronym.
+            // the same consonant set is the same acronym, however often a letter repeats.
             if (skeleton(m.value).toSet() == wanted.toSet()) r else m.value
         }
         out = Regex("""(?<![ء-ي])[ء-ي]{3,}(?![ء-ي])""").replace(out) { m ->
