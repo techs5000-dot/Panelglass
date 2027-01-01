@@ -118,7 +118,9 @@ class TextEraser(
         // Post-erase verification: 60% ink coverage used to count as erased, leaving the other
         // 40% as English residue under the Arabic. Any substantial unchanged ink inside the
         // text box sends this to the free-text path, and ultimately to a footprint mask.
-        if (residualShare(crop, out, holes, region) > MAX_RESIDUAL_SHARE) return eraseFree(crop, cropRect, region)
+        if (residualShare(crop, out, holes, region) > MAX_RESIDUAL_SHARE ||
+            footprintResidualShare(crop, out, local, region) > MAX_RESIDUAL_SHARE
+        ) return eraseFree(crop, cropRect, region)
         return EraseResult(out, true, holes, EraseResult.Method.CONTAINER_FILL)
     }
 
@@ -168,7 +170,9 @@ class TextEraser(
             val color = meanColor(crop, ring)
             val out = crop.copy()
             for (y in 0 until crop.height) for (x in 0 until crop.width) if (glyphDil[x, y]) out.set(x, y, color)
-            if (residualShare(crop, out, glyph, region) > MAX_RESIDUAL_SHARE) {
+            if (residualShare(crop, out, glyph, region) > MAX_RESIDUAL_SHARE ||
+                footprintResidualShare(crop, out, local, region) > MAX_RESIDUAL_SHARE
+            ) {
                 return EraseResult(crop, false, glyph, EraseResult.Method.REJECTED_SMEAR)
             }
             return EraseResult(out, true, glyph, EraseResult.Method.HALO_FILL)
@@ -188,7 +192,8 @@ class TextEraser(
         val smeared = varRatio > SMEAR_RATIO_MAX || (around.mean > TEXTURED_MEAN && (meanRatio < SMEAR_RATIO_MIN || varRatio < SMEAR_VAR_LOSS))
         // Texture statistics alone can pass while glyph pixels remain unchanged. Verify the
         // actual footprint: substantial unchanged ink is residue, not a successful erase.
-        val residual = residualShare(crop, out, glyph, region) > MAX_RESIDUAL_SHARE
+        val residual = residualShare(crop, out, glyph, region) > MAX_RESIDUAL_SHARE ||
+            footprintResidualShare(crop, out, local, region) > MAX_RESIDUAL_SHARE
         return if (smeared || residual) EraseResult(crop, false, glyph, EraseResult.Method.REJECTED_SMEAR)
         else EraseResult(out, true, glyph, EraseResult.Method.INPAINT)
     }
@@ -214,8 +219,14 @@ class TextEraser(
         // Nearly empty or nearly solid masks mean thresholding found no lettering.
         if (n < 4 || frac > 0.85f) return null
 
+        // Display lettering is two-pole: white fill with a black outline (or the reverse) on a
+        // mid-tone ground. One Otsu side masks only the fill, inpainting then copies the outline
+        // into it and the caption returns as black letter-shaped shadows. Ink is therefore
+        // anything far from the ground luminance in either direction.
+        val bgLum = Raster.lum(region.bgColor)
+        val inkDistance = max(40, (abs(Raster.lum(region.fgColor) - bgLum) * 0.35f).roundToInt())
         fun ink(x: Int, y: Int) = x in 0 until gray.width && y in 0 until gray.height &&
-            (if (darkText) gray[x, y] <= thr else gray[x, y] > thr)
+            abs(gray[x, y] - bgLum) > inkDistance
 
         // The OCR box is tight and can miss a caption's second line or glyph outline entirely;
         // those parts do not cross the box edge, so the old edge-walk left STAMFORD/BATTLECARRIER
@@ -225,9 +236,15 @@ class TextEraser(
         val reach = searchReach(region.fontSizePx)
         val container = region.container?.offset(-region.bbox.left + local.left, -region.bbox.top + local.top)
         val search = (container?.union(local) ?: local)
-            .inflate(max(reach, (region.fontSizePx * 0.75f).roundToInt()))
+            .inflate(
+                max(reach, (region.fontSizePx * 0.75f).roundToInt()),
+                max(reach, (region.fontSizePx * 1.6f).roundToInt()),
+            )
             .clamp(gray.width, gray.height)
-        val near = local.inflate(max(reach, (region.fontSizePx * 0.65f).roundToInt()))
+        val near = local.inflate(
+            max(reach, (region.fontSizePx * 0.65f).roundToInt()),
+            max(reach, (region.fontSizePx * 1.6f).roundToInt()),
+        )
         val full = GlyphMask.empty(0, 0, gray.width, gray.height)
         val seen = BooleanArray(gray.width * gray.height)
         val stack = ArrayList<Int>()
@@ -301,6 +318,30 @@ class TextEraser(
         return if (total == 0) 0f else residual.toFloat() / total
     }
 
+    /**
+     * Residue over the whole caption footprint, not only inside the mask that may have missed
+     * it. A pixel that was far from the ground (fill or outline) and is still far from it in
+     * the result is lettering that survived, even if inpainting changed its colour from white
+     * fill to black outline. True balloons are exempt: their outline is meant to stay.
+     */
+    private fun footprintResidualShare(crop: Raster, out: Raster, local: IntRect, region: TextRegion): Float {
+        if (region.kind == RegionKind.ENCLOSED && region.container != null) return 0f
+        val bgLum = Raster.lum(region.bgColor)
+        val inkDistance = max(45, (abs(Raster.lum(region.fgColor) - bgLum) * 0.4f).roundToInt())
+        val foot = local.inflate(
+            max(4, (region.fontSizePx * 0.75f).roundToInt()),
+            max(4, (region.fontSizePx * 1.6f).roundToInt()),
+        ).clamp(crop.width, crop.height)
+        var total = 0
+        var residual = 0
+        for (y in foot.top until foot.bottom) for (x in foot.left until foot.right) {
+            if (abs(Raster.lum(crop[x, y]) - bgLum) <= inkDistance) continue
+            total++
+            if (abs(Raster.lum(out[x, y]) - bgLum) > inkDistance) residual++
+        }
+        return if (total == 0) 0f else residual.toFloat() / total
+    }
+
     // ---- helpers ----------------------------------------------------------------------------
 
     private fun or(dst: GlyphMask, src: GlyphMask) {
@@ -348,8 +389,8 @@ class TextEraser(
 
     companion object {
         /** A lettering outline is about this fraction of the glyph height (large display titles carry a proportionally thicker outline than small narration). */
-        const val OUTLINE_OF_GLYPH = 0.12f
-        const val MAX_OUTLINE_PX = 24
+        const val OUTLINE_OF_GLYPH = 0.18f
+        const val MAX_OUTLINE_PX = 32
         /** Glyph ink this fraction of the glyph height outside the tight box is still the same lettering. */
         const val SEARCH_OF_GLYPH = 0.35f
         const val MAX_SEARCH_PX = 32

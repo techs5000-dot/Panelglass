@@ -139,19 +139,24 @@ class BatchingTranslator @Inject constructor(
                 )
                 continue
             }
-            // The reader's own correction of this exact line: answered from memory, no engine, no tokens.
-            TranslationQuality.exactCorrection(cfg.corrections, region.text)?.let { corrected ->
-                out[i] = Reading(corrected, null)
-                continue
-            }
-            // Structured name/place labels are deterministic in EN->AR. Sending them to Gemma let
+            // Structured name/place labels are deterministic into Arabic. Sending them to Gemma let
             // it expand one mention, drop half an A.K.A. caption, or borrow a name from context;
             // the quality gate could flag that, but Studio still letters a needs-review bubble.
-            if (cfg.src == Lang.EN && cfg.tgt == Lang.AR) {
+            // Do not gate this on cfg.src: a Studio series imported before its source language was
+            // set can still say JA while every caption on the page is English, and then the
+            // deterministic path never ran. The label shape itself is the evidence. It also runs
+            // before exact-correction memory: a correction saved from an earlier bad label would
+            // otherwise replay that label forever despite the fix.
+            if (cfg.tgt == Lang.AR) {
                 NameMemory.labelTranslation(region.text, region.kind, cfg.glossary, cfg.notes)?.let { label ->
                     out[i] = Reading(label, null)
                     continue
                 }
+            }
+            // The reader's own correction of this exact line: answered from memory, no engine, no tokens.
+            TranslationQuality.exactCorrection(cfg.corrections, region.text)?.let { corrected ->
+                out[i] = Reading(corrected, null)
+                continue
             }
             if (region.kind == RegionKind.SFX) {
                 if (cfg.sfxMode == SfxMode.SKIP) continue

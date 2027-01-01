@@ -164,12 +164,16 @@ class BatchingTranslatorTest {
     fun structuredArabicLabelIsAnsweredWithoutGemma() = runBlocking {
         val runner = EchoRunner()
         qwen.runnerFactory = { runner }
+        // Device shape: the series still says JA, the caption was classified ENCLOSED, and an
+        // exact correction saved from the old bad label would replay it forever. The structured
+        // Latin label itself is the evidence; none of those may send it back to Gemma.
         val cfg = TranslateConfig(
-            Lang.EN, Lang.AR, EngineId.QWEN15_LOCAL,
+            Lang.JA, Lang.AR, EngineId.QWEN15_LOCAL,
             glossary = mapOf("BOBBI MORSE" to "بوبي مورس", "MOCKINGBIRD" to "موكينغبيرد"),
+            corrections = mapOf("BOBBI MORSE (A.K.A. MOCKINGBIRD)." to "موكينغبيرد"),
         )
         val label = TextRegion(
-            bbox = IntRect(0, 0, 200, 40), kind = RegionKind.FREE,
+            bbox = IntRect(0, 0, 200, 40), kind = RegionKind.ENCLOSED,
             text = "BOBBI MORSE (A.K.A. MOCKINGBIRD).",
         )
         val out = translator.translate(TranslateJob("A", cfg, listOf(label)))

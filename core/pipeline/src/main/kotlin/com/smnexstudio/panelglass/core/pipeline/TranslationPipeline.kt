@@ -322,7 +322,7 @@ class TranslationPipeline @Inject constructor(
         // remembered in the series glossary with one Arabic spelling, and this page already
         // translates with them. A remembered name is never overwritten; the reader can edit or
         // delete the glossary rows like any other term.
-        var cfg = if (baseCfg.src == Lang.EN && baseCfg.tgt == Lang.AR) {
+        var cfg = if (baseCfg.tgt == Lang.AR && regions.any { r -> r.text.count { it in 'A'..'Z' || it in 'a'..'z' } >= 3 }) {
             val learned = NameMemory.detect(regions.map { it.text to it.kind }, baseCfg.glossary)
             if (learned.isEmpty()) baseCfg else {
                 if (baseCfg.seriesKey.isNotEmpty()) {
@@ -368,7 +368,7 @@ class TranslationPipeline @Inject constructor(
             // An engine that reads crops (Gemini) had no source text before the call, so the name
             // learning above saw only placeholders and learned nothing: learn from what it read now,
             // for the next groups and pages. A remembered name is never overwritten.
-            if (baseCfg.src == Lang.EN && baseCfg.tgt == Lang.AR) {
+            if (baseCfg.tgt == Lang.AR && group.any { regions[it].text.count { c -> c in 'A'..'Z' || c in 'a'..'z' } >= 3 }) {
                 val learned = NameMemory.detect(group.map { regions[it].text to regions[it].kind }, cfg.glossary)
                 if (learned.isNotEmpty()) {
                     if (cfg.seriesKey.isNotEmpty()) {
@@ -533,7 +533,7 @@ class TranslationPipeline @Inject constructor(
         }
 
         /** Bump whenever rendering changes so stale patches are not served from the disk cache. */
-        const val PIPELINE_VERSION = 25
+        const val PIPELINE_VERSION = 26
         const val MIN_EDGE = 96
         private const val TAG = "TranslationPipeline"
         const val STAGE_TIMEOUT_MS = 50_000L

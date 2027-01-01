@@ -130,37 +130,62 @@ object NameMemory {
      * Anything sentence-like returns null and stays with the engine.
      */
     fun labelTranslation(source: String, kind: RegionKind, glossary: Map<String, String>, notes: String = ""): String? {
-        if (kind == RegionKind.ENCLOSED || kind == RegionKind.SFX) return null
+        if (kind == RegionKind.SFX) return null
         val text = source.replace(Regex("\\s+"), " ").trim()
         if (text.isEmpty() || text.any { it in "?!;:" } || "..." in text) return null
+
+        fun remembered(name: String): String? =
+            glossary.entries.firstOrNull { it.key.trim().equals(name.trim(), ignoreCase = true) }
+                ?.value?.trim()?.takeIf { it.isNotBlank() }
+
+        fun repair(name: String, value: String): String {
+            var out = value.trim().trimEnd('.', '،', ',').trim()
+            val acronym = acronymLetters(name)
+            if (acronym != null) {
+                val spoken = transliterate(acronym.joinToString(""))
+                out = correctAcronymSpokenForm(out, spoken)
+                // A glossary row learned from a bad Gemma label can itself be the expansion
+                // ("ش.د.إ.ل.د، وكيلة شللودو"). The acronym alone is the deterministic part.
+                if (out != spoken && (out.contains(' ') || out.contains('،') || out.contains(','))) out = spoken
+                return out
+            }
+            // Likewise, a remembered full name must not carry its surname twice.
+            val words = out.split(Regex("\\s+"))
+            if (words.size >= 3 && words.last().trim('،', ',') == words[words.size - 2].trim('،', ',')) {
+                out = words.dropLast(1).joinToString(" ").trimEnd('،', ',')
+            }
+            return collapseDuplicatedRendering(name, name, out, out)
+        }
 
         fun rendering(name: String): String? {
             val clean = name.trim().trim('.', ',', '(', ')').trim()
             if (!isNameLike(clean)) return null
-            glossary.entries.firstOrNull { it.key.trim().equals(clean, ignoreCase = true) }
-                ?.value?.trim()?.takeIf { it.isNotBlank() }?.let { return it }
+            remembered(clean)?.let { return repair(clean, it) }
             val acronym = acronymLetters(clean)
             if (acronym != null) {
                 val canonical = acronym.joinToString(".") + "."
-                glossary.entries.firstOrNull { it.key.trim().equals(canonical, ignoreCase = true) }
-                    ?.value?.trim()?.takeIf { it.isNotBlank() }?.let { return it }
+                remembered(canonical)?.let { return repair(canonical, it) }
+                remembered(acronym.joinToString(""))?.let { return repair(canonical, it) }
                 return transliterate(acronym.joinToString(""))
             }
             // A remembered full label may carry its comma ("STAMFORD, CONNECTICUT"); otherwise
             // each comma-separated name keeps the remembered/transliterated spelling.
             return clean.split(',').joinToString("، ") { part ->
                 val p = part.trim()
-                glossary.entries.firstOrNull { it.key.trim().equals(p, ignoreCase = true) }
-                    ?.value?.trim()?.takeIf { it.isNotBlank() } ?: transliterate(p)
+                remembered(p)?.let { repair(p, it) } ?: transliterate(p)
             }
         }
 
-        Regex("""(?i)^(.+?)\s*\(\s*A\.?K\.?A\.?\s+(.+?)\)\.?$""").matchEntire(text)?.let { m ->
-            val name = rendering(m.groupValues[1]) ?: return null
+        Regex("""(?i)^(.+?)\s*\(?\s*A\.?K\.?A\.?\s+(.+?)\)?\.?$""").matchEntire(text)?.let { m ->
+            var name = rendering(m.groupValues[1]) ?: return null
             val alias = rendering(m.groupValues[2]) ?: return null
+            // A poisoned glossary row can remember the person by the alias alone
+            // ("BOBBI MORSE" -> "موكينغبيرد"); then the label would say the alias twice and
+            // lose the person, exactly as Gemma did. Recompute the person's own spelling.
+            if (name == alias) name = transliterate(m.groupValues[1].trim().trim('.', ',', '(', ')'))
             return "$name (المعروف باسم $alias)."
         }
-        Regex("""(?i)^(.+?),\s*(PHD|MD|DDS)\.?$""").matchEntire(text)?.let { m ->
+        Regex("""(?i)^(.+?),?\s+(PHD|MD|DDS)\.?$""").matchEntire(text)?.let { m ->
             val name = rendering(m.groupValues[1]) ?: return null
             val credential = when (m.groupValues[2].uppercase()) {
                 "PHD" -> "دكتوراه في العلوم"
@@ -169,7 +194,7 @@ object NameMemory {
             }
             return "$name، $credential."
         }
-        Regex("""(?i)^((?:[A-Za-z]\.){2,}[A-Za-z]?\.?)\s+AGENT\s+(.+?)\.?$""").matchEntire(text)?.let { m ->
+        Regex("""(?i)^((?:[A-Za-z]\.){2,}[A-Za-z]?\.?|[A-Z]{3,})\s+AGENT\s+(.+?)\.?$""").matchEntire(text)?.let { m ->
             val organisation = rendering(m.groupValues[1]) ?: return null
             val personName = m.groupValues[2].trim()
             val person = rendering(personName) ?: return null
@@ -192,6 +217,7 @@ object NameMemory {
                 else -> "$person."
             }
         }
+        if (kind == RegionKind.ENCLOSED) return null
         val label = text.trimEnd('.').trim()
         if (!isNameLike(label)) return null
         return rendering(label)?.let { "$it." }

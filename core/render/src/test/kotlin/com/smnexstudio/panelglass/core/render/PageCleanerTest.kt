@@ -73,7 +73,7 @@ class PageCleanerTest {
             lines = listOf(TextLine(box, "BOBBI MORSE", fontSizePx = 30f)),
         )
         val b = Bubble(
-            id = 1, pageId = 1, order = 0, kind = RegionKind.FREE,
+            id = 1, pageId = 1, order = 0, kind = RegionKind.ENCLOSED,
             polygon = rect(70f, 110f, 230f, 170f), sourceText = "BOBBI MORSE",
             translatedText = "بوبي مورس", region = caption,
         )
@@ -92,17 +92,21 @@ class PageCleanerTest {
         for (box in listOf(first, second)) {
             var x = box.left + 4
             while (x < box.right - 8) {
-                for (y in box.top + 4 until box.bottom - 4) for (k in 0 until 5) page.set(x + k, y, white)
+                // Display lettering: white fill inside a black outline.
+                for (y in box.top + 2 until box.bottom - 2) for (k in 0 until 9) page.set(x + k, y, black)
+                for (y in box.top + 5 until box.bottom - 5) for (k in 2 until 7) page.set(x + k, y, white)
                 x += 14
             }
         }
         val caption = TextRegion(
-            bbox = first, kind = RegionKind.FREE, text = "STAMFORD, CONNECTICUT.",
-            container = IntRect(50, 50, 240, 150), bgColor = sky, fgColor = white,
+            // The production shape: no container, and a pale-sky caption can be classified
+            // ENCLOSED. Neither may clip the second line or its outline out of cleaning.
+            bbox = first, kind = RegionKind.ENCLOSED, text = "STAMFORD, CONNECTICUT.",
+            container = null, bgColor = sky, fgColor = white,
             lines = listOf(TextLine(first, "STAMFORD,", fontSizePx = 30f)),
         )
         val b = Bubble(
-            id = 1, pageId = 1, order = 0, kind = RegionKind.FREE,
+            id = 1, pageId = 1, order = 0, kind = RegionKind.ENCLOSED,
             polygon = rect(55f, 55f, 230f, 98f), sourceText = "STAMFORD, CONNECTICUT.",
             translatedText = "ستامفورد، كونيتيكت.", region = caption,
         )
@@ -112,6 +116,7 @@ class PageCleanerTest {
         }
         assertEquals(0, whiteLeft(first))
         assertEquals(0, whiteLeft(second))
+        assertEquals(0, inkLeft(out, second), "the black outline must not survive as letter-shaped shadows")
     }
 
     @Test fun dismissedBubblesAndUnreplacedSoundEffectsAreKept() {

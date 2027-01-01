@@ -144,11 +144,14 @@ class RegionRenderer @Inject constructor(
         // residue: for lettering on art it covers the detector container footprint, not just
         // the tight OCR box.
         val container = region.container
-        val maskFootprint = if (region.kind == RegionKind.ENCLOSED || container == null ||
+        val maskFootprint = if ((region.kind == RegionKind.ENCLOSED && container != null) || container == null ||
             container.width > region.bbox.width * 3 || container.height > max(region.bbox.height * 5, (region.fontSizePx * 7).toInt())
         ) region.bbox else container
         val maskBox = (widened?.let { maskFootprint.union(it) } ?: maskFootprint)
-            .inflate(max(maskPad, (region.fontSizePx * 0.75f).toInt())).clamp(page.width, page.height)
+            .inflate(
+                max(maskPad, (region.fontSizePx * 0.75f).toInt()),
+                max(maskPad, (region.fontSizePx * 1.6f).toInt()),
+            ).clamp(page.width, page.height)
         cropRect = cropRect.union(maskBox.inflate(pad)).clamp(page.width, page.height)
 
         val crop = page.crop(cropRect)

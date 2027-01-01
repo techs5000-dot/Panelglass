@@ -201,10 +201,32 @@ class NameMemoryTest {
             null,
             NameMemory.labelTranslation("MEANWHILE, BACK AT THE BASE.", RegionKind.CAPTION, glossary),
         )
+        // Flat caption lettering on a pale ground is classified ENCLOSED on device; the
+        // structured shape, not the classifier, decides. Ordinary enclosed dialogue above
+        // still returns null and stays with the engine.
         assertEquals(
-            null,
+            "بوبي مورس (المعروف باسم موكينغبيرد).",
             NameMemory.labelTranslation("BOBBI MORSE (A.K.A. MOCKINGBIRD).", RegionKind.ENCLOSED, glossary),
         )
+        assertEquals(null, NameMemory.labelTranslation("Stay sharp, Bobbi.", RegionKind.ENCLOSED, glossary))
+        // OCR variants from the device: dropped parentheses, dropped comma, dropped acronym dots.
+        assertTrue(NameMemory.labelTranslation("BOBBI MORSE A.K.A. MOCKINGBIRD.", RegionKind.FREE, glossary)?.contains("بوبي مورس") == true)
+        assertTrue(NameMemory.labelTranslation("JEMMA SIMMONS PHD.", RegionKind.FREE, glossary)?.startsWith("جيما سيمونز") == true)
+        assertTrue(NameMemory.labelTranslation("SHIELD AGENT MELINDA MAY.", RegionKind.FREE, glossary)?.contains("شيلد") == true)
+        // A glossary poisoned by an earlier bad Gemma label must not replay itself.
+        val poisoned = mapOf(
+            "S.H.I.E.L.D." to "ش.د.إ.ل.د، وكيلة شللودو",
+            "JEMMA SIMMONS" to "جيما سيمونز، سيمونز",
+            "BOBBI MORSE" to "موكينغبيرد",
+            "MOCKINGBIRD" to "موكينغبيرد",
+        )
+        assertEquals(
+            "وكيلة شيلد ميليندا ماي.",
+            NameMemory.labelTranslation("S.H.I.E.L.D. AGENT MELINDA MAY.", RegionKind.ENCLOSED, poisoned, notes = "- MELINDA MAY: female, she/her"),
+        )
+        assertEquals("جيما سيمونز، دكتوراه في العلوم.", NameMemory.labelTranslation("JEMMA SIMMONS, PHD.", RegionKind.FREE, poisoned))
+        val bobbi = NameMemory.labelTranslation("BOBBI MORSE (A.K.A. MOCKINGBIRD).", RegionKind.FREE, poisoned)
+        assertTrue(bobbi != null && bobbi.contains("موكينغبيرد") && bobbi != "موكينغبيرد (المعروف باسم موكينغبيرد).", bobbi.toString())
     }
 
     @Test
@@ -232,6 +254,7 @@ class NameMemoryTest {
         for (prompt in listOf(LlmContract.systemPrompt(req), LocalPrompt.system(req), LocalPrompt.plain(req.items[0], req).system)) {
             assertTrue(prompt.contains("names, not meanings"), prompt)
             assertTrue(prompt.contains("never translate what a name means"), prompt)
+            assertTrue(prompt.contains("spoken word", ignoreCase = true) || prompt.contains("one spoken word"), prompt)
             assertTrue(prompt.contains("Mockingbird"), prompt)
         }
         assertTrue(LlmContract.systemPrompt(req).contains("captions, labels", ignoreCase = true))
