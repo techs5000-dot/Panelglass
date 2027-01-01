@@ -76,10 +76,15 @@ val robolectricDepsDir = layout.buildDirectory.dir("robolectric-deps")
 val prefetchRobolectricDeps = tasks.register<Sync>("prefetchRobolectricDeps") {
     from(robolectricAndroidAll)
     into(robolectricDepsDir)
+    doLast {
+        val jars = robolectricDepsDir.get().asFile.listFiles()?.map { it.name } ?: emptyList()
+        println("Robolectric android-all jars: $jars")
+        check(jars.size == 2) { "Expected 2 android-all jars, got $jars" }
+    }
 }
 subprojects {
     tasks.withType<Test>().configureEach {
-        dependsOn(prefetchRobolectricDeps)
+        dependsOn(":prefetchRobolectricDeps")
         systemProperty("robolectric.offline", "true")
         systemProperty("robolectric.dependency.dir", robolectricDepsDir.get().asFile.absolutePath)
     }
