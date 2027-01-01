@@ -209,7 +209,7 @@ class NameMemoryTest {
             NameMemory.labelTranslation("BOBBI MORSE (A.K.A. MOCKINGBIRD).", RegionKind.ENCLOSED, glossary),
         )
         assertEquals(null, NameMemory.labelTranslation("Stay sharp, Bobbi.", RegionKind.ENCLOSED, glossary))
-        // OCR variants from the device: dropped parentheses, dropped comma, dropped acronym dots.
+        // OCR variants seen on the device: dropped parentheses, dropped comma, dropped acronym dots.
         assertTrue(NameMemory.labelTranslation("BOBBI MORSE A.K.A. MOCKINGBIRD.", RegionKind.FREE, glossary)?.contains("بوبي مورس") == true)
         assertTrue(NameMemory.labelTranslation("JEMMA SIMMONS PHD.", RegionKind.FREE, glossary)?.startsWith("جيما سيمونز") == true)
         assertTrue(NameMemory.labelTranslation("SHIELD AGENT MELINDA MAY.", RegionKind.FREE, glossary)?.contains("شيلد") == true)
