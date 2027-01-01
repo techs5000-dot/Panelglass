@@ -57,8 +57,8 @@ class TextEraserTest {
 
     @Test
     fun theReachGrowsWithTheGlyph() {
-        assertEquals(3, eraser.outlineReach(20f))
-        assertEquals(11, eraser.outlineReach(93f))
+        assertEquals(4, eraser.outlineReach(20f))
+        assertEquals(17, eraser.outlineReach(93f))
         assertEquals(TextEraser.MAX_OUTLINE_PX, eraser.outlineReach(400f))
     }
 

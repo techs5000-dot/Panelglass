@@ -326,6 +326,10 @@ class TextEraser(
      */
     private fun footprintResidualShare(crop: Raster, out: Raster, local: IntRect, region: TextRegion): Float {
         if (region.kind == RegionKind.ENCLOSED && region.container != null) return 0f
+        // Without a detector container the footprint is guesswork over art/halo/balloon outline:
+        // scanning it rejects good erases for pixels that were never lettering. Production
+        // captions carry the detector box as container; a bare CAPTION still gets the check.
+        if (region.container == null && region.kind != RegionKind.CAPTION) return 0f
         val bgLum = Raster.lum(region.bgColor)
         val inkDistance = max(45, (abs(Raster.lum(region.fgColor) - bgLum) * 0.4f).roundToInt())
         val foot = local.inflate(

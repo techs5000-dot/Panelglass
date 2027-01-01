@@ -72,7 +72,7 @@ class PageCleaner @Inject constructor(private val eraser: TextEraser, private va
         val footprintBase = if (container == null || container.width > region.bbox.width * 3 ||
             container.height > max(region.bbox.height * 5, (region.fontSizePx * 7).roundToInt())
         ) region.bbox else container
-        val ballooned = b.kind == RegionKind.ENCLOSED && container != null
+        val ballooned = b.kind == RegionKind.SFX || (b.kind == RegionKind.ENCLOSED && container != null)
         val footprint = if (ballooned) shape else footprintBase
                 .inflate(
                     max(RegionRenderer.maskPad(region.fontSizePx, region.bbox), (region.fontSizePx * 0.75f).roundToInt()),
