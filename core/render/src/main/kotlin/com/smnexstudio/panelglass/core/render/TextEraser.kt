@@ -187,8 +187,8 @@ class TextEraser(
      * Otsu on the bbox crop; the "dark" (or light, on dark art) class is the ink. The bbox is the union
      * of OCR line boxes (or a detector box the lines were clipped to), so it is tight: descenders,
      * outlines and a second line's edge sit just outside it and stayed on the page as English residue
-     * beside the Arabic. Ink of the same class within [searchReach] of ink inside the box is the same
-     * glyphs continuing, so it joins the mask; art ink farther away is not touched.
+     * beside the Arabic. A stroke crossing the box edge continues outside it, so its unbroken ink within
+     * [searchReach] joins the mask; art ink merely near the box is not touched.
      */
     private fun glyphMask(gray: Gray, local: IntRect, region: TextRegion): GlyphMask? {
         if (local.isEmpty) return null
@@ -205,12 +205,32 @@ class TextEraser(
         // Nearly empty or nearly solid masks mean thresholding found no lettering.
         if (n < 4 || frac > 0.85f) return null
         val reach = searchReach(region.fontSizePx)
-        val near = Morphology.dilate(seed, reach)
-        val around = local.inflate(reach).clamp(gray.width, gray.height)
         val full = GlyphMask.empty(0, 0, gray.width, gray.height)
-        for (y in around.top until around.bottom) for (x in around.left until around.right) {
-            val ink = if (darkText) gray[x, y] <= thr else gray[x, y] > thr
-            if (ink && near[x, y]) full.set(x, y, true)
+        for (y in 0 until gray.height) for (x in 0 until gray.width) if (seed[x, y]) full.set(x, y, true)
+        fun ink(x: Int, y: Int) = x in 0 until gray.width && y in 0 until gray.height &&
+            (if (darkText) gray[x, y] <= thr else gray[x, y] > thr)
+        // Only strokes that cross the box edge continue outside it: walk each edge column/row
+        // outward while the ink is unbroken. Ink merely near the box is art (on noisy art it
+        // swelled the mask until the smear gate passed a smeared inpaint).
+        for (x in local.left until local.right) {
+            if (seed[x, local.bottom - 1] || seed[x, local.bottom - 2]) {
+                var y = local.bottom
+                while (y < local.bottom + reach && ink(x, y)) { full.set(x, y, true); y++ }
+            }
+            if (seed[x, local.top] || seed[x, local.top + 1]) {
+                var y = local.top - 1
+                while (y >= local.top - reach && ink(x, y)) { full.set(x, y, true); y-- }
+            }
+        }
+        for (y in local.top until local.bottom) {
+            if (seed[local.right - 1, y] || seed[local.right - 2, y]) {
+                var x = local.right
+                while (x < local.right + reach && ink(x, y)) { full.set(x, y, true); x++ }
+            }
+            if (seed[local.left, y] || seed[local.left + 1, y]) {
+                var x = local.left - 1
+                while (x >= local.left - reach && ink(x, y)) { full.set(x, y, true); x-- }
+            }
         }
         return full
     }
