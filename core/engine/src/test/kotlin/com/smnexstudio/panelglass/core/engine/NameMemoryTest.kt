@@ -148,6 +148,57 @@ class NameMemoryTest {
         )
     }
 
+
+    @Test
+    fun structuredLabelsDoNotGoToGemma() {
+        // Ahmed's Gemma page, reduced to the label shapes: expansion, a dropped A.K.A. name,
+        // a surname repeated after the full name, and a name borrowed from earlier context.
+        val glossary = NameMemory.detect(page, emptyMap()).associate { it.source to it.target }
+        assertEquals(
+            "وكيلة شيلد ميليندا ماي.",
+            NameMemory.labelTranslation(
+                "S.H.I.E.L.D. AGENT MELINDA MAY.", RegionKind.FREE, glossary,
+                notes = "- MELINDA MAY: female, she/her",
+            ),
+        )
+        assertEquals(
+            "وكيل شيلد فيل كولسون.",
+            NameMemory.labelTranslation(
+                "S.H.I.E.L.D. AGENT PHIL COULSON.", RegionKind.FREE, glossary,
+                notes = "- PHIL COULSON: male, he/him",
+            ),
+        )
+        assertEquals(
+            "جيما سيمونز، دكتوراه في العلوم.",
+            NameMemory.labelTranslation("JEMMA SIMMONS, PHD.", RegionKind.FREE, glossary),
+        )
+        assertEquals(
+            "بوبي مورس (المعروف باسم موكينغبيرد).",
+            NameMemory.labelTranslation("BOBBI MORSE (A.K.A. MOCKINGBIRD).", RegionKind.FREE, glossary),
+        )
+        assertEquals(
+            "هينري هايز (المعروف باسم ديثلوك).",
+            NameMemory.labelTranslation("HENRY HAYES (A.K.A. DEATHLOK).", RegionKind.FREE, glossary),
+        )
+        assertTrue(
+            NameMemory.labelTranslation("STAMFORD, CONNECTICUT.", RegionKind.FREE, glossary)
+                ?.startsWith("ستامفورد") == true,
+        )
+        assertTrue(
+            NameMemory.labelTranslation("BATTLECARRIER PERICLES.", RegionKind.CAPTION, glossary)
+                ?.contains("بيريكليس") == true,
+        )
+        // A narration sentence is not a structured label and stays with the engine.
+        assertEquals(
+            null,
+            NameMemory.labelTranslation("MEANWHILE, BACK AT THE BASE.", RegionKind.CAPTION, glossary),
+        )
+        assertEquals(
+            null,
+            NameMemory.labelTranslation("BOBBI MORSE (A.K.A. MOCKINGBIRD).", RegionKind.ENCLOSED, glossary),
+        )
+    }
+
     @Test
     fun arabicPunctuationInsideArabicTextOnly() {
         assertEquals("هل أنت متأكد؟", NameMemory.arabicPunctuation("هل أنت متأكد?"))

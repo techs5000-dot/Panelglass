@@ -144,6 +144,15 @@ class BatchingTranslator @Inject constructor(
                 out[i] = Reading(corrected, null)
                 continue
             }
+            // Structured name/place labels are deterministic in EN->AR. Sending them to Gemma let
+            // it expand one mention, drop half an A.K.A. caption, or borrow a name from context;
+            // the quality gate could flag that, but Studio still letters a needs-review bubble.
+            if (cfg.src == Lang.EN && cfg.tgt == Lang.AR) {
+                NameMemory.labelTranslation(region.text, region.kind, cfg.glossary, cfg.notes)?.let { label ->
+                    out[i] = Reading(label, null)
+                    continue
+                }
+            }
             if (region.kind == RegionKind.SFX) {
                 if (cfg.sfxMode == SfxMode.SKIP) continue
                 val norm = TextNorm.sfxKey(region.text)
@@ -247,7 +256,15 @@ class BatchingTranslator @Inject constructor(
         val glossary = TranslationQuality.matchedGlossary(allGlossary, sources, includeAll = batch.any { it.read })
         val allCorrections = HashMap<String, String>().apply { batch.forEach { putAll(it.corrections) } }
         val corrections = TranslationQuality.matchedCorrections(allCorrections, sources)
-        val context = batch.flatMap { it.context }.distinct().takeLast(TranslationQuality.CONTEXT_BLOCKS)
+            .let { if (engineId.isLocalLlm) it.take(2) else it }
+        // A small on-device model copies names out of caption context into later labels (Henry
+        // Hayes came back as Phil Coulson). Dialogue continuity is useful; caption/name context
+        // is contamination, and eight blocks crowd Gemma's 4096-token cache.
+        val context = batch.flatMap { it.context }.distinct()
+            .let { pairs ->
+                if (engineId.isLocalLlm) pairs.filter { it.role == com.smnexstudio.panelglass.core.model.TextRole.DIALOGUE }.takeLast(4)
+                else pairs.takeLast(TranslationQuality.CONTEXT_BLOCKS)
+            }
         val engine = when (val r = registry.resolve(engineId)) {
             is EngineResolution.Ready -> r.engine
             is EngineResolution.Failed -> { batch.forEach { it.result.completeExceptionally(EngineException(r.failure)) }; return }
@@ -286,7 +303,7 @@ class BatchingTranslator @Inject constructor(
                     items = items,
                     outputs = items.associate { it.i to cleaned(it.i, result[it.i]?.text) },
                     sources = items.associate { it.i to it.text.ifBlank { result[it.i]?.source.orEmpty() } },
-                    src = src, tgt = tgt, glossary = glossary,
+                    src = src, tgt = tgt, glossary = glossary, knownGlossary = allGlossary,
                     geometry = batch.withIndex().mapNotNull { (idx, p) ->
                         val box = p.bbox ?: return@mapNotNull null
                         if (p.pageWidth <= 0 || p.pageHeight <= 0) null else idx to (box to (p.pageWidth to p.pageHeight))
@@ -304,7 +321,23 @@ class BatchingTranslator @Inject constructor(
                             qualityFeedback = retry.associateWith { idx -> issues.getValue(idx).joinToString(", ") { issue -> issue.name } },
                         )
                     }
-                    val second = runCatching { engine.translate(retryReq).associateBy { it.i } }.getOrNull()
+                    val second = runCatching {
+                        if (engineId.isLocalLlm) {
+                            // Gemma retry: one flagged block at a time, with no page context to copy
+                            // names from. Re-sending the same group/context reproduced the fault.
+                            retryItems.flatMap { item ->
+                                val single = TranslateRequest(
+                                    listOf(item), retryReq.src, retryReq.tgt, retryReq.glossary,
+                                    emptyList(), null, emptyList(), retryReq.readImages, retryReq.notes,
+                                    retryReq.corrections, "",
+                                    qualityFeedback = mapOf(item.i to retryReq.qualityFeedback.getValue(item.i)),
+                                )
+                                engine.translate(single)
+                            }.associateBy { it.i }
+                        } else {
+                            engine.translate(retryReq).associateBy { it.i }
+                        }
+                    }.getOrNull()
                     if (second != null) {
                         val merged = result.toMutableMap()
                         second.forEach { (idx, item) -> if (item.text.isNotBlank()) merged[idx] = item }

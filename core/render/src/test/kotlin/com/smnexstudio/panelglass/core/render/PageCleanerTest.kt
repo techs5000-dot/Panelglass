@@ -81,6 +81,39 @@ class PageCleanerTest {
         assertEquals(dark, out[150, 140], "mask must be the caption's ground so white ink reads on it")
     }
 
+
+    @Test fun aCaptionSecondLineOutsideTheOcrBoxIsCleaned() {
+        // STAMFORD, CONNECTICUT: the OCR box/polygon held the first line, the second line sat
+        // below it inside the detector container and stayed as English residue.
+        val sky = Raster.rgb(120, 170, 210)
+        val page = Raster.solid(300, 300, sky)
+        val first = IntRect(60, 60, 220, 92)
+        val second = IntRect(60, 104, 190, 136)
+        for (box in listOf(first, second)) {
+            var x = box.left + 4
+            while (x < box.right - 8) {
+                for (y in box.top + 4 until box.bottom - 4) for (k in 0 until 5) page.set(x + k, y, white)
+                x += 14
+            }
+        }
+        val caption = TextRegion(
+            bbox = first, kind = RegionKind.FREE, text = "STAMFORD, CONNECTICUT.",
+            container = IntRect(50, 50, 240, 150), bgColor = sky, fgColor = white,
+            lines = listOf(TextLine(first, "STAMFORD,", fontSizePx = 30f)),
+        )
+        val b = Bubble(
+            id = 1, pageId = 1, order = 0, kind = RegionKind.FREE,
+            polygon = rect(55f, 55f, 230f, 98f), sourceText = "STAMFORD, CONNECTICUT.",
+            translatedText = "ستامفورد، كونيتيكت.", region = caption,
+        )
+        val out = cleaner.clean(page, listOf(b), emptyList())
+        fun whiteLeft(box: IntRect) = (box.top until box.bottom).sumOf { y ->
+            (box.left until box.right).count { x -> out[x, y] == white }
+        }
+        assertEquals(0, whiteLeft(first))
+        assertEquals(0, whiteLeft(second))
+    }
+
     @Test fun dismissedBubblesAndUnreplacedSoundEffectsAreKept() {
         val original = page()
         assertTrue(cleaner.clean(original, listOf(bubble(ignored = true)), emptyList()).argb.contentEquals(original.argb))

@@ -89,5 +89,11 @@ class EnglishPpOcrTest {
 
         val unsurePp = listOf(TextLine(box, "STAMFORD, CONNECTICUT", confidence = 0.4f))
         assertFalse(EnglishPpOcr.preferPpOcr(weakMl, unsurePp, freeText = true))
+
+        // A partial PP-OCR caption must not replace a fuller ML Kit reading: the alias alone
+        // is not the whole A.K.A. label.
+        val fullMl = listOf(TextLine(box, "BOBBI MORSE (A.K.A. MOCKINGBIRD)", confidence = 0.95f))
+        val aliasOnly = listOf(TextLine(box, "MOCKINGBIRD", confidence = 0.99f))
+        assertFalse(EnglishPpOcr.preferPpOcr(fullMl, aliasOnly, freeText = true))
     }
 }

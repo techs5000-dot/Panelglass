@@ -172,8 +172,10 @@ object EnglishPpOcr {
         if (ppScore < MIN_SCORE) return false
         val mlLetters = letters(mlKit)
         if (freeText) {
-            // A much longer, confident ML Kit reading is probably several lines PP-OCR collapsed or missed.
-            return mlLetters == 0 || OcrReadingChoice.needsContrast(mlKit) || ppLetters * 5 >= mlLetters * 3
+            // A longer, confident ML Kit reading is probably a line PP-OCR collapsed or missed.
+            // The old 60% rule could replace a full A.K.A. caption with only its alias; a second
+            // recogniser may correct spelling, not silently drop 15%+ of the lettering.
+            return mlLetters == 0 || OcrReadingChoice.needsContrast(mlKit) || ppLetters * 20 >= mlLetters * 17
         }
         return mlLetters == 0 || OcrReadingChoice.needsContrast(mlKit) && ppLetters >= mlLetters
     }

@@ -161,6 +161,7 @@ object TranslationQuality {
         src: Lang,
         tgt: Lang,
         glossary: Map<String, String> = emptyMap(),
+        knownGlossary: Map<String, String> = glossary,
         geometry: Map<Int, Pair<IntRect, Pair<Int, Int>>> = emptyMap(),
     ): Map<Int, List<Issue>> {
         val issues = HashMap<Int, MutableList<Issue>>()
@@ -185,7 +186,9 @@ object TranslationQuality {
             if (out.isNotBlank()) {
                 if (TranslationEcho.isEcho(source, out, src, tgt, item.kind, glossary)) flag(item.i, Issue.ECHO)
                 if (tgt == Lang.AR && latinRemains(out, glossary)) flag(item.i, Issue.LATIN_REMAINS)
-                if (nameMismatch(source, out, glossary) || hasMarkerOrDuplicatedName(source, out, glossary)) flag(item.i, Issue.NAME_MISMATCH)
+                if (nameMismatch(source, out, glossary) || hasMarkerOrDuplicatedName(source, out, glossary) ||
+                    unrelatedName(source, out, knownGlossary)
+                ) flag(item.i, Issue.NAME_MISMATCH)
                 if (collapseRepeatedWords(source, out) != out) flag(item.i, Issue.REPEATED_WORD)
                 val budget = if (item.maxChars > 0) item.maxChars else maxChars(item.role, source)
                 if (source.isNotBlank() && out.length > budget * 2) flag(item.i, Issue.TOO_LONG)
@@ -279,6 +282,33 @@ object TranslationQuality {
             val words = term.trim().split(Regex("\\s+"))
             val lastRendering = rendering.trim().split(Regex("\\s+")).lastOrNull().orEmpty()
             if (words.size > 1 && lastRendering.isNotBlank() && lastRendering in output) continue
+            return true
+        }
+        return false
+    }
+
+
+    /**
+     * A remembered character/organisation name lettered into a block whose source never mentions
+     * it: Gemma copied Phil Coulson from earlier caption context into Henry Hayes' label. The
+     * prompt glossary is matched-only, so this check needs the known glossary separately. Ordinary
+     * glossary terms are excluded by requiring a name-shaped source term.
+     */
+    private fun unrelatedName(source: String, output: String, knownGlossary: Map<String, String>): Boolean {
+        if (source.isBlank() || output.isBlank() || knownGlossary.isEmpty()) return false
+        for ((term, rendering) in knownGlossary) {
+            val t = term.trim()
+            val r = rendering.trim()
+            if (t.isBlank() || r.length < 4 || renderingOccurrences(output, r) == 0) continue
+            val words = t.split(Regex("\\s+"))
+            val nameShaped = words.all { word ->
+                val letters = word.filter { it.isLetter() }
+                letters.isNotEmpty() && (letters.all { it.isUpperCase() } || letters.first().isUpperCase())
+            }
+            if (!nameShaped) continue
+            if (mentions(source, t)) continue
+            val surname = words.lastOrNull()?.trim('.', ',').orEmpty()
+            if (surname.length >= 3 && mentions(source, surname)) continue
             return true
         }
         return false

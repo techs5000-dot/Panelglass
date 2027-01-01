@@ -64,24 +64,42 @@ class PageCleaner @Inject constructor(private val eraser: TextEraser, private va
         // The detected region keeps the colours and glyph size the eraser needs; a drawn bubble gets one from its shape.
         val region = (b.region ?: TextRegion(bbox = shape, kind = b.kind, text = b.sourceText, container = shape))
             .let { r -> r.copy(bbox = (r.bbox.intersect(shape) ?: shape)) }
+        // A caption/free-text polygon is often the tight detector box. Clipping the erase/mask to
+        // it discarded glyph parts the eraser had found in the container (a second line, an
+        // outline), leaving English residue beside the Arabic. Balloons keep their polygon;
+        // lettering on art may clean its container footprint.
+        val footprint = if (b.kind == RegionKind.ENCLOSED) shape else
+            (region.container ?: region.bbox)
+                .inflate(max(RegionRenderer.maskPad(region.fontSizePx, region.bbox), (region.fontSizePx * 0.75f).roundToInt()))
+                .clamp(out.width, out.height)
+        fun allowed(x: Int, y: Int) = PolygonFit.contains(poly, x + 0.5f, y + 0.5f) ||
+            (b.kind != RegionKind.ENCLOSED && footprint.contains(x, y))
         val pad = max(8, (region.fontSizePx * 0.4f).roundToInt())
-        val cropRect = shape.union(region.bbox).inflate(pad).clamp(out.width, out.height)
+        val cropRect = shape.union(region.bbox).union(footprint).inflate(pad).clamp(out.width, out.height)
         val crop = RasterCrop.of(out, cropRect)
         val result = eraser.erase(crop, cropRect, region)
         // A plain balloon's flat fill is exact; anything over art (free text, a replaced effect, a halo or ray fill)
         // goes to LaMa when it is installed, on exactly the pixels the eraser decided were text.
         // A sound effect's lettering carries thick outlines the glyph test does not count: its mask grows with it.
         val grow = if (b.kind == RegionKind.SFX) max(LAMA_GROW, (region.fontSizePx * SFX_GROW_OF_GLYPH).roundToInt()) else LAMA_GROW
-        if (inpainter.available && result.method != EraseResult.Method.CONTAINER_FILL && lama(out, crop, cropRect, poly, result, grow)) return
+        if (inpainter.available && result.method != EraseResult.Method.CONTAINER_FILL &&
+            lama(out, crop, cropRect, result, grow) { x, y -> allowed(x, y) }
+        ) return
         if (result.erased) {
-            forEachInside(poly, cropRect) { x, y -> out.set(x, y, result.raster[x - cropRect.left, y - cropRect.top]) }
+            for (y in cropRect.top until cropRect.bottom) for (x in cropRect.left until cropRect.right) {
+                if (allowed(x, y)) out.set(x, y, result.raster[x - cropRect.left, y - cropRect.top])
+            }
         } else {
             // The flat mask takes the colour the lettering sat on, free text included (as the reader
             // does): a plain white panel under white caption ink read as a blank strip, because the
             // Studio letters in an ink chosen against the region's ground, not against white.
             val color = region.bgColor or 0xFF000000.toInt()
-            val box = region.bbox.inflate(RegionRenderer.maskPad(region.fontSizePx, region.bbox)).clamp(out.width, out.height)
-            forEachInside(poly, box) { x, y -> out.set(x, y, color) }
+            val pad = if (b.kind == RegionKind.ENCLOSED) RegionRenderer.maskPad(region.fontSizePx, region.bbox)
+                else max(RegionRenderer.maskPad(region.fontSizePx, region.bbox), (region.fontSizePx * 0.75f).roundToInt())
+            val box = region.bbox.inflate(pad).clamp(out.width, out.height)
+            for (y in box.top until box.bottom) for (x in box.left until box.right) {
+                if (allowed(x, y)) out.set(x, y, color)
+            }
         }
     }
 
@@ -89,18 +107,21 @@ class PageCleaner @Inject constructor(private val eraser: TextEraser, private va
      * Fills with LaMa what the eraser changed (or, when it refused, the text box), grown by [growBy] pixels and kept
      * inside the bubble's polygon. False when there was nothing to fill or the model did not run.
      */
-    private fun lama(out: Raster, crop: Raster, cropRect: IntRect, poly: List<com.smnexstudio.panelglass.core.model.Pt>, result: EraseResult, growBy: Int): Boolean {
+    private fun lama(
+        out: Raster, crop: Raster, cropRect: IntRect, result: EraseResult, growBy: Int,
+        allowed: (Int, Int) -> Boolean,
+    ): Boolean {
         val mask = GlyphMask.empty(0, 0, crop.width, crop.height)
         var any = false
         for (y in 0 until crop.height) for (x in 0 until crop.width) {
-            val inside = PolygonFit.contains(poly, cropRect.left + x + 0.5f, cropRect.top + y + 0.5f)
+            val inside = allowed(cropRect.left + x, cropRect.top + y)
             if (inside && (!result.erased || result.raster[x, y] != crop[x, y])) { mask.set(x, y, true); any = true }
         }
         if (!any) return false
         val grown = grow(mask, growBy)
         // Grown pixels stay inside the polygon too.
         for (y in 0 until crop.height) for (x in 0 until crop.width) {
-            if (grown[x, y] && !PolygonFit.contains(poly, cropRect.left + x + 0.5f, cropRect.top + y + 0.5f)) grown.set(x, y, false)
+            if (grown[x, y] && !allowed(cropRect.left + x, cropRect.top + y)) grown.set(x, y, false)
         }
         val work = crop.copy()
         if (!inpainter.inpaint(work, grown)) return false

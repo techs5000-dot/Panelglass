@@ -120,6 +120,95 @@ object NameMemory {
         return parts.takeIf { it.isNotEmpty() }?.joinToString(" ")
     }
 
+
+    /**
+     * A structured English caption label translated without asking a small on-device model to
+     * re-decide it. Gemma repeatedly expanded exactly these shapes (one S.H.I.E.L.D. mention became
+     * the acronym plus an agency plus the agent twice; an A.K.A. caption lost the person's name;
+     * a later label borrowed a name from context). When every component is a remembered name, an
+     * acronym, an alias marker, a credential, or the word AGENT, the Arabic label is deterministic.
+     * Anything sentence-like returns null and stays with the engine.
+     */
+    fun labelTranslation(source: String, kind: RegionKind, glossary: Map<String, String>, notes: String = ""): String? {
+        if (kind == RegionKind.ENCLOSED || kind == RegionKind.SFX) return null
+        val text = source.replace(Regex("\\s+"), " ").trim()
+        if (text.isEmpty() || text.any { it in "?!;:" } || "..." in text) return null
+
+        fun rendering(name: String): String? {
+            val clean = name.trim().trim('.', ',', '(', ')').trim()
+            if (!isNameLike(clean)) return null
+            glossary.entries.firstOrNull { it.key.trim().equals(clean, ignoreCase = true) }
+                ?.value?.trim()?.takeIf { it.isNotBlank() }?.let { return it }
+            val acronym = acronymLetters(clean)
+            if (acronym != null) {
+                val canonical = acronym.joinToString(".") + "."
+                glossary.entries.firstOrNull { it.key.trim().equals(canonical, ignoreCase = true) }
+                    ?.value?.trim()?.takeIf { it.isNotBlank() }?.let { return it }
+                return transliterate(acronym.joinToString(""))
+            }
+            // A remembered full label may carry its comma ("STAMFORD, CONNECTICUT"); otherwise
+            // each comma-separated name keeps the remembered/transliterated spelling.
+            return clean.split(',').joinToString("، ") { part ->
+                val p = part.trim()
+                glossary.entries.firstOrNull { it.key.trim().equals(p, ignoreCase = true) }
+                    ?.value?.trim()?.takeIf { it.isNotBlank() } ?: transliterate(p)
+            }
+        }
+
+        Regex("""(?i)^(.+?)\s*\(\s*A\.?K\.?A\.?\s+(.+?)\)\.?$""").matchEntire(text)?.let { m ->
+            val name = rendering(m.groupValues[1]) ?: return null
+            val alias = rendering(m.groupValues[2]) ?: return null
+            return "$name (المعروف باسم $alias)."
+        }
+        Regex("""(?i)^(.+?),\s*(PHD|MD|DDS)\.?$""").matchEntire(text)?.let { m ->
+            val name = rendering(m.groupValues[1]) ?: return null
+            val credential = when (m.groupValues[2].uppercase()) {
+                "PHD" -> "دكتوراه في العلوم"
+                "MD" -> "دكتوراه في الطب"
+                else -> "دكتوراه في طب الأسنان"
+            }
+            return "$name، $credential."
+        }
+        Regex("""(?i)^((?:[A-Za-z]\.){2,}[A-Za-z]?\.?)\s+AGENT\s+(.+?)\.?$""").matchEntire(text)?.let { m ->
+            val organisation = rendering(m.groupValues[1]) ?: return null
+            val personName = m.groupValues[2].trim()
+            val person = rendering(personName) ?: return null
+            val female = Regex("""(?im)^\s*-\s*${Regex.escape(personName)}\b[^\n]*\bfemale\b""").containsMatchIn(notes)
+            val male = Regex("""(?im)^\s*-\s*${Regex.escape(personName)}\b[^\n]*\bmale\b""").containsMatchIn(notes)
+            return when {
+                female -> "وكيلة $organisation $person."
+                male -> "وكيل $organisation $person."
+                else -> "$organisation: $person."
+            }
+        }
+        Regex("""(?i)^AGENT\s+(.+?)\.?$""").matchEntire(text)?.let { m ->
+            val personName = m.groupValues[1].trim()
+            val person = rendering(personName) ?: return null
+            val female = Regex("""(?im)^\s*-\s*${Regex.escape(personName)}\b[^\n]*\bfemale\b""").containsMatchIn(notes)
+            val male = Regex("""(?im)^\s*-\s*${Regex.escape(personName)}\b[^\n]*\bmale\b""").containsMatchIn(notes)
+            return when {
+                female -> "الوكيلة $person."
+                male -> "الوكيل $person."
+                else -> "$person."
+            }
+        }
+        val label = text.trimEnd('.').trim()
+        if (!isNameLike(label)) return null
+        return rendering(label)?.let { "$it." }
+    }
+
+    private fun isNameLike(text: String): Boolean {
+        val clean = text.trim().trim('.', ',', '(', ')').trim()
+        if (clean.isEmpty() || clean.any { it in "?!;:()" } || "..." in clean) return false
+        val tokens = TOKEN.findAll(clean).map { it.value }.toList()
+        if (tokens.isEmpty() || tokens.size > 4) return false
+        // Every character must belong to a token or label punctuation; a stray clause is not a label.
+        if (clean.replace(TOKEN, "").any { !it.isWhitespace() && it !in ",.'-" }) return false
+        val upper = tokens.map { it.trimEnd('.').uppercase() }
+        return upper.none { it in COMMON || it in TITLES || it == "A.K.A" || it == "AKA" } &&
+            tokens.all { it.trimEnd('.').length >= 2 || ACRONYM.matches(it) }
+    }
+
     /**
      * [output] with every remembered name the model left in Latin script replaced by its remembered
      * Arabic spelling. A name the model rendered some other way (by meaning) cannot be located in

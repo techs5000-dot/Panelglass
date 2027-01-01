@@ -159,6 +159,24 @@ class BatchingTranslatorTest {
         assertEquals(0, runner.prompts.size)
     }
 
+
+    @Test
+    fun structuredArabicLabelIsAnsweredWithoutGemma() = runBlocking {
+        val runner = EchoRunner()
+        qwen.runnerFactory = { runner }
+        val cfg = TranslateConfig(
+            Lang.EN, Lang.AR, EngineId.QWEN15_LOCAL,
+            glossary = mapOf("BOBBI MORSE" to "بوبي مورس", "MOCKINGBIRD" to "موكينغبيرد"),
+        )
+        val label = TextRegion(
+            bbox = IntRect(0, 0, 200, 40), kind = RegionKind.FREE,
+            text = "BOBBI MORSE (A.K.A. MOCKINGBIRD).",
+        )
+        val out = translator.translate(TranslateJob("A", cfg, listOf(label)))
+        assertEquals(listOf("بوبي مورس (المعروف باسم موكينغبيرد)."), out)
+        assertEquals(0, runner.prompts.size)
+    }
+
     /** First answer echoes the English; the quality retry (feedback in the prompt) answers in Arabic. */
     private class EchoThenArabicRunner : LlmRunner {
         var calls = 0

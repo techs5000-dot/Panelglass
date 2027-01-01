@@ -150,6 +150,26 @@ class TranslationQualityTest {
         assertEquals("وكالة شيلد", TranslationQuality.stripInternalMarkers("(SIGN) وكالة شيلد"))
     }
 
+
+    @Test
+    fun gateFlagsANameBorrowedFromEarlierContext() {
+        // Henry Hayes' label came back as Phil Coulson, a name from an earlier caption. The
+        // prompt glossary is matched-only, so the gate needs the known glossary to see it.
+        val known = mapOf(
+            "HENRY HAYES" to "هينري هايز",
+            "DEATHLOK" to "ديثلوك",
+            "PHIL COULSON" to "فيل كولسون",
+        )
+        val issues = TranslationQuality.inspect(
+            listOf(item(0, RegionKind.FREE, "HENRY HAYES (A.K.A. DEATHLOK).")),
+            mapOf(0 to "وكيل فيل كولسون."),
+            src = Lang.EN, tgt = Lang.AR,
+            glossary = mapOf("HENRY HAYES" to "هينري هايز", "DEATHLOK" to "ديثلوك"),
+            knownGlossary = known,
+        )
+        assertTrue(TranslationQuality.Issue.NAME_MISMATCH in issues.getValue(0))
+    }
+
     @Test
     fun gatePassesACleanPageAndFlagsRunawayLength() {
         val items = listOf(

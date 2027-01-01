@@ -198,41 +198,70 @@ class TextEraser(
         val thr = g.otsuThreshold()
         val darkText = Raster.lum(region.fgColor) < Raster.lum(region.bgColor)
         val inner = g.threshold(thr, darkText)
-        val seed = GlyphMask.empty(0, 0, gray.width, gray.height)
         var n = 0
-        for (y in 0 until local.height) for (x in 0 until local.width) if (inner[x, y]) { seed.set(local.left + x, local.top + y, true); n++ }
+        for (y in 0 until local.height) for (x in 0 until local.width) if (inner[x, y]) n++
         val frac = n.toFloat() / (local.width * local.height)
         // Nearly empty or nearly solid masks mean thresholding found no lettering.
         if (n < 4 || frac > 0.85f) return null
-        val reach = searchReach(region.fontSizePx)
-        val full = GlyphMask.empty(0, 0, gray.width, gray.height)
-        for (y in 0 until gray.height) for (x in 0 until gray.width) if (seed[x, y]) full.set(x, y, true)
+
         fun ink(x: Int, y: Int) = x in 0 until gray.width && y in 0 until gray.height &&
             (if (darkText) gray[x, y] <= thr else gray[x, y] > thr)
-        // Only strokes that cross the box edge continue outside it: walk each edge column/row
-        // outward while the ink is unbroken. Ink merely near the box is art (on noisy art it
-        // swelled the mask until the smear gate passed a smeared inpaint).
-        for (x in local.left until local.right) {
-            if (seed[x, local.bottom - 1] || seed[x, local.bottom - 2]) {
-                var y = local.bottom
-                while (y < local.bottom + reach && ink(x, y)) { full.set(x, y, true); y++ }
+
+        // The OCR box is tight and can miss a caption's second line or glyph outline entirely;
+        // those parts do not cross the box edge, so the old edge-walk left STAMFORD/BATTLECARRIER
+        // residue beside the Arabic. Search the detector container (or a glyph-height margin),
+        // then keep ink components that touch the text box or sit within one line gap of it.
+        // Component size gates keep nearby art strokes from joining merely for being near.
+        val reach = searchReach(region.fontSizePx)
+        val container = region.container?.offset(-region.bbox.left + local.left, -region.bbox.top + local.top)
+        val search = (container?.union(local) ?: local)
+            .inflate(max(reach, (region.fontSizePx * 0.75f).roundToInt()))
+            .clamp(gray.width, gray.height)
+        val near = local.inflate(max(reach, (region.fontSizePx * 0.65f).roundToInt()))
+        val full = GlyphMask.empty(0, 0, gray.width, gray.height)
+        val seen = BooleanArray(gray.width * gray.height)
+        val stack = ArrayList<Int>()
+        val component = ArrayList<Int>()
+        for (sy in search.top until search.bottom) for (sx in search.left until search.right) {
+            val start = sy * gray.width + sx
+            if (seen[start] || !ink(sx, sy)) continue
+            component.clear()
+            stack.clear()
+            stack += start
+            seen[start] = true
+            var minX = sx; var maxX = sx; var minY = sy; var maxY = sy
+            var touchesBox = false
+            var touchesNear = false
+            while (stack.isNotEmpty()) {
+                val at = stack.removeAt(stack.lastIndex)
+                component += at
+                val x = at % gray.width
+                val y = at / gray.width
+                if (x < minX) minX = x
+                if (x > maxX) maxX = x
+                if (y < minY) minY = y
+                if (y > maxY) maxY = y
+                if (local.contains(x, y)) touchesBox = true
+                if (near.contains(x, y)) touchesNear = true
+                for ((nx, ny) in listOf(x - 1 to y, x + 1 to y, x to y - 1, x to y + 1)) {
+                    if (nx !in search.left until search.right || ny !in search.top until search.bottom) continue
+                    val next = ny * gray.width + nx
+                    if (!seen[next] && ink(nx, ny)) {
+                        seen[next] = true
+                        stack += next
+                    }
+                }
             }
-            if (seed[x, local.top] || seed[x, local.top + 1]) {
-                var y = local.top - 1
-                while (y >= local.top - reach && ink(x, y)) { full.set(x, y, true); y-- }
+            val height = maxY - minY + 1
+            val width = maxX - minX + 1
+            val glyphSized = height <= max(12, (region.fontSizePx * 2.2f).roundToInt()) &&
+                width <= max(local.width, (region.fontSizePx * 4f).roundToInt()) &&
+                component.size <= max(64, local.width * local.height / 2)
+            if (touchesBox || (touchesNear && glyphSized)) {
+                for (at in component) full.set(at % gray.width, at / gray.width, true)
             }
         }
-        for (y in local.top until local.bottom) {
-            if (seed[local.right - 1, y] || seed[local.right - 2, y]) {
-                var x = local.right
-                while (x < local.right + reach && ink(x, y)) { full.set(x, y, true); x++ }
-            }
-            if (seed[local.left, y] || seed[local.left + 1, y]) {
-                var x = local.left - 1
-                while (x >= local.left - reach && ink(x, y)) { full.set(x, y, true); x-- }
-            }
-        }
-        return full
+        return full.takeIf { it.count() >= 4 }
     }
 
     /** How far outside the tight text box glyph ink is still the same lettering: a quarter glyph, capped. */
