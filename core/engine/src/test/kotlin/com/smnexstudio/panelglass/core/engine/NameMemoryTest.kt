@@ -112,6 +112,43 @@ class NameMemoryTest {
     }
 
     @Test
+    fun internalRoleMarkersAndNameExpansionAreRemoved() {
+        // Ahmed's device page: the internal SIGN role leaked into every caption, and the model
+        // expanded one source mention into the name twice (agency + name, full name + surname).
+        val glossary = mapOf(
+            "S.H.I.E.L.D." to "شيلد",
+            "JEMMA SIMMONS" to "جيما سيمونز",
+            "BOBBI MORSE" to "بوبي مورس",
+            "Mockingbird" to "موكينغبيرد",
+        )
+        assertEquals(
+            "وكالة شيلد ووكيلة ميليندا ماي",
+            NameMemory.enforce(
+                "S.H.I.E.L.D. AGENT MELINDA MAY.",
+                "(SIGN) شيلدو وكالة شيلدو ووكيلة ميليندا ماي",
+                glossary,
+            ),
+        )
+        assertEquals(
+            "جيما سيمونز، دكتوراه",
+            NameMemory.enforce("JEMMA SIMMONS, PHD.", "(SIGN) جيما سيمونز، سيمونز، دكتوراه", glossary),
+        )
+        assertEquals(
+            "بوبي مورس (المعروف باسم موكينغبيرد).",
+            NameMemory.enforce(
+                "BOBBI MORSE (A.K.A. MOCKINGBIRD).",
+                "(SIGN) بوبي مورس (الاسم المستعار، موكينغبيرد).",
+                glossary,
+            ),
+        )
+        // A source that really mentions the name twice keeps both mentions.
+        assertEquals(
+            "شيلد هنا وشيلد هناك",
+            NameMemory.enforce("S.H.I.E.L.D. HERE, S.H.I.E.L.D. THERE", "شيلد هنا وشيلد هناك", glossary),
+        )
+    }
+
+    @Test
     fun arabicPunctuationInsideArabicTextOnly() {
         assertEquals("هل أنت متأكد؟", NameMemory.arabicPunctuation("هل أنت متأكد?"))
         assertEquals("وزارة الدفاع، هل تسمعني؟", NameMemory.arabicPunctuation("وزارة الدفاع, هل تسمعني ?"))

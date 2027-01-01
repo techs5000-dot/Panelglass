@@ -131,6 +131,26 @@ class TranslationQualityTest {
     }
 
     @Test
+    fun gateFlagsInternalMarkersAndDuplicatedNames() {
+        val items = listOf(
+            item(0, RegionKind.FREE, "S.H.I.E.L.D. AGENT MELINDA MAY."),
+            item(1, RegionKind.FREE, "JEMMA SIMMONS, PHD."),
+        )
+        val issues = TranslationQuality.inspect(
+            items,
+            mapOf(
+                0 to "(SIGN) شيلد وكالة شيلد ووكيلة ميليندا ماي",
+                1 to "(SIGN) جيما سيمونز، سيمونز، دكتوراه",
+            ),
+            src = Lang.EN, tgt = Lang.AR,
+            glossary = mapOf("S.H.I.E.L.D." to "شيلد", "JEMMA SIMMONS" to "جيما سيمونز"),
+        )
+        assertTrue(TranslationQuality.Issue.NAME_MISMATCH in issues.getValue(0))
+        assertTrue(TranslationQuality.Issue.NAME_MISMATCH in issues.getValue(1))
+        assertEquals("وكالة شيلد", TranslationQuality.stripInternalMarkers("(SIGN) وكالة شيلد"))
+    }
+
+    @Test
     fun gatePassesACleanPageAndFlagsRunawayLength() {
         val items = listOf(
             item(0, RegionKind.CAPTION, "STAMFORD, CONNECTICUT."),

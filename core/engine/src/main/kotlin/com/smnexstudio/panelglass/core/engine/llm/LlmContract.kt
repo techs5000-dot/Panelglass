@@ -65,6 +65,8 @@ object LlmContract {
         if (req.tgt == Lang.EN) append(" (e.g. SLAM, KRAKOOM, ba-dump, thud)")
         append(", never a literal description. Keep it under 12 characters.\n")
         append("- Never leave an item untranslated and never merge or split items. Captions, labels and text outside bubbles are translated too, never left in the source language.\n")
+        append("- role and kind are metadata, never lettering: never copy markers such as (SIGN), (CAPTION) or (TITLE) into text. ")
+        append("A label names each person/organisation once: do not expand one mention into the name plus an explanation repeating it, and render A.K.A. as an alias introduction, not as a separate noun phrase.\n")
         append("- Translate every item completely: keep every clause, negation, number and name. Shorten only by wording, never by dropping meaning, and never invent meaning that is not there.\n")
         append("- Proper names — people, organisations, places, aliases and codenames — are names, not meanings: write them in ")
         append(req.tgt.displayName).append(" script by sound, with the same spelling every time, and never translate what a name means. ")

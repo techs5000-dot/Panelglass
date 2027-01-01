@@ -42,6 +42,51 @@ object TranslationQuality {
 
     fun roleOf(region: TextRegion): TextRole = roleOf(region.kind, region.text)
 
+    /**
+     * Internal role/kind markers are instructions to the engine, never lettering. Models echo them
+     * back ("(SIGN) وكالة شيلد" on Ahmed's page, the marker first in logical order and last on the
+     * RTL page), so they are stripped deterministically wherever they land in an answer.
+     */
+    fun stripInternalMarkers(output: String): String =
+        output.replace(Regex("""(?i)[\[(]\s*(?:DIALOGUE|CAPTION|TITLE|SIGN|SFX|ENCLOSED|FREE|IN_SCENE)\s*[\])]\s*"""), "")
+            .replace(Regex("\s+([،؟؛.!…:])"), "$1").trim()
+
+    /** A leaked internal marker, or a remembered name lettered more times than the source mentions it. */
+    fun hasMarkerOrDuplicatedName(source: String, output: String, glossary: Map<String, String>): Boolean {
+        if (stripInternalMarkers(output) != output.trim()) return true
+        for ((term, rendering) in glossary) {
+            if (term.isBlank() || rendering.isBlank() || !mentions(source, term)) continue
+            val allowed = maxOf(1, mentionCount(source, term))
+            if (renderingOccurrences(output, rendering) > allowed) return true
+            val words = rendering.trim().split(Regex("\s+"))
+            if (words.size > 1) {
+                val surname = words.last()
+                val repeatedSurname = Regex(
+                    Regex.escape(rendering.trim()) + """\s*[,،]?\s+""" + Regex.escape(surname) + """(?![\u0621-\u064A\u066E-\u06D3])"""
+                )
+                if (repeatedSurname.containsMatchIn(output)) return true
+            }
+        }
+        return false
+    }
+
+    fun mentionCount(text: String, term: String): Int {
+        val t = term.trim()
+        if (t.isEmpty() || text.isEmpty()) return 0
+        val letters = t.filter { it.isLetter() }
+        val pattern = if (Regex("""(?:[A-Za-z]\.){2,}[A-Za-z]?\.?""").matches(t)) {
+            letters.map { Regex.escape(it.toString()) }.joinToString("""\.?""") + """\.?"""
+        } else Regex.escape(t)
+        return Regex("""(?<![A-Za-z])$pattern(?![A-Za-z])""", RegexOption.IGNORE_CASE).findAll(text).count()
+    }
+
+    fun renderingOccurrences(output: String, rendering: String): Int {
+        val r = rendering.trim()
+        if (r.isEmpty()) return 0
+        val letter = """[\u0621-\u064A\u066E-\u06D3]"""
+        return Regex("""(?<!$letter)""" + Regex.escape(r) + """(?!$letter)""").findAll(output).count()
+    }
+
     /** A label: a few words, no sentence punctuation — "STAMFORD, CONNECTICUT.", "BATTLECARRIER PERICLES." */
     private fun isLabel(text: String): Boolean {
         val t = text.trim()
@@ -140,7 +185,7 @@ object TranslationQuality {
             if (out.isNotBlank()) {
                 if (TranslationEcho.isEcho(source, out, src, tgt, item.kind, glossary)) flag(item.i, Issue.ECHO)
                 if (tgt == Lang.AR && latinRemains(out, glossary)) flag(item.i, Issue.LATIN_REMAINS)
-                if (nameMismatch(source, out, glossary)) flag(item.i, Issue.NAME_MISMATCH)
+                if (nameMismatch(source, out, glossary) || hasMarkerOrDuplicatedName(source, out, glossary)) flag(item.i, Issue.NAME_MISMATCH)
                 if (collapseRepeatedWords(source, out) != out) flag(item.i, Issue.REPEATED_WORD)
                 val budget = if (item.maxChars > 0) item.maxChars else maxChars(item.role, source)
                 if (source.isNotBlank() && out.length > budget * 2) flag(item.i, Issue.TOO_LONG)

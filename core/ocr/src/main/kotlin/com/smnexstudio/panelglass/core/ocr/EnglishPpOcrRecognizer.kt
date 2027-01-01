@@ -155,6 +155,13 @@ object EnglishPpOcr {
         )
     }
 
+    /**
+     * A vision engine reads dialogue crops itself, but downloaded English caption OCR must still
+     * read free text: otherwise captions/titles bypass OCR entirely and the model is never used.
+     */
+    fun readsFreeTextForVisionEngine(lang: Lang, available: Boolean, kind: BoxKind): Boolean =
+        lang == Lang.EN && available && kind == BoxKind.TEXT_FREE
+
     /** Whether the PP-OCR reading may replace ML Kit for one crop. Scores are not cross-engine probabilities. */
     fun preferPpOcr(mlKit: List<TextLine>, ppOcr: List<TextLine>, freeText: Boolean): Boolean {
         fun letters(lines: List<TextLine>) = lines.sumOf { it.text.count(Char::isLetter) }

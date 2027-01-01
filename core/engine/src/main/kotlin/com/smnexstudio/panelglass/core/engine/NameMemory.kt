@@ -127,8 +127,13 @@ object NameMemory {
      * only guarantees the Latin form never survives next to Arabic lettering.
      */
     fun enforce(source: String, output: String, glossary: Map<String, String>): String {
-        if (glossary.isEmpty() || output.isBlank()) return output
-        var out = output
+        if (output.isBlank()) return output
+        var out = TranslationQuality.stripInternalMarkers(output)
+        // "(A.K.A. X)" is an alias introduction, not the noun phrase "الاسم المستعار" followed by X.
+        if (Regex("""(?i)\bA\.?K\.?A\.?\b""").containsMatchIn(source)) {
+            out = out.replace(Regex("""الاسم المستعار\s*[,،]\s*"""), "المعروف باسم ")
+        }
+        if (glossary.isEmpty()) return out
         val entries = glossary.entries.sortedByDescending { it.key.length }
         for ((term, rendering) in entries) {
             if (term.isBlank() || rendering.isBlank()) continue
@@ -142,6 +147,7 @@ object NameMemory {
             // the model invented, and the remembered spelling replaces the whole token.
             out = joinSeparatedRendering(out, rendering)
             out = correctArabicNearMiss(out, rendering)
+            out = collapseDuplicatedRendering(source, term, out, rendering)
             if (rendering in out) continue
             out = replaceTerm(out, term, rendering)
             // "Melinda May" remembered, but the model wrote only "May": the surname alone is the name.
@@ -152,6 +158,51 @@ object NameMemory {
                     if (!part.isNullOrBlank() && part !in out) out = replaceTerm(out, last, part)
                 }
             }
+        }
+        return out
+    }
+
+    /**
+     * One source mention must not become the name twice in Arabic. The model expands a label
+     * ("S.H.I.E.L.D. AGENT…" → "شيلد وكالة شيلد ووكيلة…"; "JEMMA SIMMONS, PHD." →
+     * "جيما سيمونز، سيمونز، دكتوراه"), which is not an adjacent repeated word and slipped past
+     * the earlier fix. Extra copies are removed deterministically; a source that mentions the
+     * name twice keeps both.
+     */
+    private fun collapseDuplicatedRendering(source: String, term: String, output: String, rendering: String): String {
+        var out = output
+        val r = rendering.trim()
+        if (r.isEmpty()) return out
+        val allowed = maxOf(1, TranslationQuality.mentionCount(source, term))
+        // Full name followed by its surname again: "جيما سيمونز، سيمونز، دكتوراه".
+        val words = r.split(Regex("\s+"))
+        if (words.size > 1 && allowed == 1) {
+            val surname = words.last()
+            out = Regex(
+                Regex.escape(r) + """\s*[,،]\s+""" + Regex.escape(surname) + """\s*[,،]?\s*"""
+            ).replace(out, Regex.escapeReplacement("$r، "))
+        }
+        val letter = """[\u0621-\u064A\u066E-\u06D3]"""
+        val occurrence = Regex("""(?<!$letter)""" + Regex.escape(r) + """(?!$letter)""")
+        while (occurrence.findAll(out).count() > allowed) {
+            val matches = occurrence.findAll(out).toList()
+            val first = matches.first()
+            val afterFirst = out.substring(first.range.last + 1)
+            // "شيلد وكالة شيلد …": the standalone copy before the organisation phrase is the expansion.
+            val dropFirst = Regex("""^\s+(?:وكالة|هيئة|منظمة|منظمه)\s+""" + Regex.escape(r) + """(?!$letter)""")
+                .containsMatchIn(afterFirst)
+            out = if (dropFirst) {
+                out.removeRange(first.range.first, first.range.last + 1).replace(Regex("^\s+"), "")
+            } else {
+                val last = matches.last()
+                var start = last.range.first
+                // Take a preceding comma/conjunction with the extra copy, not the kept text.
+                val before = out.substring(0, start)
+                val tail = Regex("""\s*[,،]\s*$|\s+و\s*$""").find(before)
+                if (tail != null) start = tail.range.first
+                out.removeRange(start, last.range.last + 1)
+            }
+            out = out.replace(Regex("\s{2,}"), " ").replace(Regex("\s+([،؟؛.!…:])"), "$1").trim()
         }
         return out
     }

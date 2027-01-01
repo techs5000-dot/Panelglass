@@ -1,6 +1,7 @@
 package com.smnexstudio.panelglass.core.ocr
 
 import com.smnexstudio.panelglass.core.model.IntRect
+import com.smnexstudio.panelglass.core.model.Lang
 import com.smnexstudio.panelglass.core.model.TextLine
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -8,6 +9,14 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class EnglishPpOcrTest {
+    @Test
+    fun downloadedEnglishOcrStillReadsFreeTextWhenVisionEngineReadsDialogue() {
+        // Gemini reads dialogue crops itself; that must not bypass the downloaded caption OCR.
+        assertTrue(EnglishPpOcr.readsFreeTextForVisionEngine(Lang.EN, available = true, BoxKind.TEXT_FREE))
+        assertFalse(EnglishPpOcr.readsFreeTextForVisionEngine(Lang.EN, available = true, BoxKind.TEXT_BUBBLE))
+        assertFalse(EnglishPpOcr.readsFreeTextForVisionEngine(Lang.EN, available = false, BoxKind.TEXT_FREE))
+        assertFalse(EnglishPpOcr.readsFreeTextForVisionEngine(Lang.JA, available = true, BoxKind.TEXT_FREE))
+    }
     @Test
     fun longCaptionKeepsNaturalWidthInsteadOfFixed320Squeeze() {
         // A long one-line caption at roughly 10:1 must reach the model wider than 320 px.

@@ -85,7 +85,11 @@ class ComicTextDetector @Inject constructor(
             }
             mutex.withLock { ensureSession() }
             missed.warmUp()
-            if (!recognizers) return@withContext
+            if (!recognizers) {
+                // A vision engine still needs downloaded English caption OCR warmed for free text.
+                if (lang == Lang.EN) englishPpOcr.warmUp()
+                return@withContext
+            }
             mlKit.warmUp(lang)
             if (lang == Lang.JA) mangaOcr.warmUp()
             if (lang == Lang.EN) englishPpOcr.warmUp()
@@ -127,13 +131,37 @@ class ComicTextDetector @Inject constructor(
         }
 
         if (!read) {
-            // The engine reads the crops: one placeholder line per target, and no full-page backstop (text the detector
-            // missed stays untranslated; the engine only sees what it is sent).
+            // The engine reads dialogue crops itself. Downloaded English caption OCR still reads
+            // free text (captions/titles/signs): bypassing OCR there meant the model Ahmed
+            // downloaded was never used with Gemini, and the vision model expanded labels and
+            // echoed internal role markers. A free-text box PP-OCR cannot read stays unread for
+            // the vision engine, exactly as before.
             val targets = recognitionTargets(boxes).filterNot(skipRead)
-            val lines = targets.map { t ->
-                TextLine.unread(t.bbox, vertical = lang.isCjk && lang != Lang.KO && t.bbox.height > t.bbox.width)
+            val lines = ArrayList<TextLine>()
+            var ppOcrLines = 0
+            for (t in targets) {
+                val unread = TextLine.unread(t.bbox, vertical = lang.isCjk && lang != Lang.KO && t.bbox.height > t.bbox.width)
+                if (!EnglishPpOcr.readsFreeTextForVisionEngine(lang, englishPpOcr.isAvailable, t.kind)) {
+                    lines += unread
+                    continue
+                }
+                val pad = (maxOf(t.bbox.width, t.bbox.height) * CROP_PAD).toInt().coerceAtLeast(2)
+                val r = t.bbox.inflate(pad).clamp(bitmap.width, bitmap.height)
+                if (r.width < 4 || r.height < 4) { lines += unread; continue }
+                val crop = Bitmap.createBitmap(bitmap, r.left, r.top, r.width, r.height)
+                try {
+                    val readLines = englishPpOcr.recognize(crop, lang)
+                        .filter { it.text.any(Char::isLetter) && it.confidence >= EnglishPpOcr.MIN_SCORE }
+                    if (readLines.isEmpty()) lines += unread else {
+                        ppOcrLines += readLines.size
+                        for (l in readLines) {
+                            val inPage = l.bbox.offset(r.left, r.top).clamp(bitmap.width, bitmap.height)
+                            lines += l.copy(bbox = inPage.intersect(t.bbox)?.takeIf { !it.isEmpty } ?: inPage)
+                        }
+                    }
+                } finally { crop.recycle() }
             }
-            android.util.Log.i(TAG, "boxes=${boxes.size} (+${extra.size} missed in ${missedMs}ms; detect ${detectMs}ms, first pass ${primaryMs}ms) targets=${targets.size} unread (engine reads the crops)")
+            android.util.Log.i(TAG, "boxes=${boxes.size} (+${extra.size} missed in ${missedMs}ms; detect ${detectMs}ms, first pass ${primaryMs}ms) targets=${targets.size} unread (engine reads the crops) ppocrFreeLines=$ppOcrLines")
             return@withContext PageDetection(lines, boxes)
         }
 

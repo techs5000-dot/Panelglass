@@ -272,7 +272,7 @@ class BatchingTranslator @Inject constructor(
             try {
                 var result = engine.translate(req).associateBy { it.i }
                 fun cleaned(idx: Int, raw: String?): String {
-                    val text = raw?.trim().orEmpty()
+                    val text = TranslationQuality.stripInternalMarkers(raw?.trim().orEmpty())
                     if (text.isBlank()) return ""
                     val source = batch[idx].item.text.ifBlank { result[idx]?.source.orEmpty() }
                     val enforced = if (tgt == Lang.AR) {
