@@ -365,14 +365,14 @@ object NameMemory {
         var out = Regex("""(?<![ء-ي])(?:[ء-ي][.·]\s*){2,}[ء-ي]\.?(?![ء-ي])""").replace(text) { m ->
             // Letter names arrive in acronym order (ش.د.إ.ل.د), not phonetic order (شيلد):
             // the same consonant set is the same acronym.
-            if (skeleton(m.value).toList().sorted() == wanted.toList().sorted()) r else m.value
+            if (skeleton(m.value).toSet() == wanted.toSet()) r else m.value
         }
         out = Regex("""(?<![ء-ي])[ء-ي]{3,}(?![ء-ي])""").replace(out) { m ->
             when {
                 m.value == r -> m.value
-                skeleton(m.value) == wanted -> r
                 // A glued conjunction is grammar, not part of the name: "وشيلد" stays "وشيلد".
                 m.value[0] in "وف" && skeleton(m.value.drop(1)) == wanted -> m.value[0] + r
+                skeleton(m.value) == wanted -> r
                 else -> m.value
             }
         }
