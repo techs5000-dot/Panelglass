@@ -178,6 +178,23 @@ class TextEraser(
             return EraseResult(out, true, glyph, EraseResult.Method.HALO_FILL)
         }
 
+        // On busy art the two-pole ink mask can swallow the whole text box: every noise pixel far
+        // from the ground joins a glyph component, and dilation then leaves no unmasked texture
+        // inside the box to reconstruct from. Gradient statistics after inpainting such a patch
+        // can still look textured, because the inpainter copies the surrounding noise, yet the
+        // lettering area has been repainted wholesale. Reject before inpainting when a textured
+        // surround meets a near-total mask; sparse lettering on busy art and dense lettering on
+        // flat or halo grounds still take the normal paths above/below.
+        val aroundBefore = gradientStats(gray, ring)
+        var maskedInBox = 0
+        for (y in local.top until local.bottom) for (x in local.left until local.right) {
+            if (glyphDil[x, y]) maskedInBox++
+        }
+        val maskCoverage = maskedInBox.toFloat() / max(1, local.width * local.height)
+        if (aroundBefore.mean > TEXTURED_MEAN && maskCoverage >= BUSY_MASK_COVERAGE_MAX) {
+            return EraseResult(crop, false, glyph, EraseResult.Method.REJECTED_SMEAR)
+        }
+
         // Inpaint only the glyph pixels: 8 rays, nearest unmasked value each, weighted median.
         val out = crop.copy()
         RayInpainter.inpaint(out, glyphDil)
@@ -412,6 +429,8 @@ class TextEraser(
         const val SMEAR_VAR_LOSS = 0.5f
         /** Mean Sobel magnitude above which the surround counts as textured art rather than flat colour. */
         const val TEXTURED_MEAN = 20f
+        /** Dilated-mask share of the text box above which inpainting busy art repaints the box, not the glyphs. */
+        const val BUSY_MASK_COVERAGE_MAX = 0.85f
     }
 }
 
