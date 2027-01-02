@@ -259,6 +259,7 @@ class TextEraser(
             var minX = sx; var maxX = sx; var minY = sy; var maxY = sy
             var touchesBox = false
             var touchesNear = false
+            var insideBox = 0
             while (stack.isNotEmpty()) {
                 val at = stack.removeAt(stack.lastIndex)
                 component += at
@@ -268,7 +269,7 @@ class TextEraser(
                 if (x > maxX) maxX = x
                 if (y < minY) minY = y
                 if (y > maxY) maxY = y
-                if (local.contains(x, y)) touchesBox = true
+                if (local.contains(x, y)) { touchesBox = true; insideBox++ }
                 if (near.contains(x, y)) touchesNear = true
                 for ((nx, ny) in listOf(x - 1 to y, x + 1 to y, x to y - 1, x to y + 1)) {
                     if (nx !in search.left until search.right || ny !in search.top until search.bottom) continue
@@ -287,7 +288,11 @@ class TextEraser(
             val glyphSized = height in max(6, (region.fontSizePx * 0.35f).roundToInt())..max(12, (region.fontSizePx * 2.2f).roundToInt()) &&
                 width <= max(local.width, (region.fontSizePx * 4f).roundToInt()) &&
                 component.size in max(12, (region.fontSizePx * 1.5f).roundToInt())..max(64, local.width * local.height / 2)
-            if (touchesBox || (touchesNear && glyphSized)) {
+            // Two-pole ink on busy art connects into one huge component through the box; that is
+            // art, not lettering, and masking it makes the smear gate pass over a flattened patch.
+            val artSized = component.size > max(64, local.width * local.height * 3 / 4) &&
+                insideBox * 5 < component.size * 4
+            if (!artSized && (touchesBox || (touchesNear && glyphSized))) {
                 for (at in component) full.set(at % gray.width, at / gray.width, true)
             }
         }
