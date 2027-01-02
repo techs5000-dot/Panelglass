@@ -117,7 +117,7 @@ class TextEraserTest {
         assertEquals(0, dark)
     }
 
-    /** The gate is mandatory: on high-frequency art the ray inpainter smears, and the erase must be rejected. */
+    /** The smear gate is mandatory: on high-frequency art the ray inpainter smears, and the erase must be rejected. */
     @Test
     fun smearedInpaintingOverBusyArtIsRejected() {
         val crop = noisy(200, 100)

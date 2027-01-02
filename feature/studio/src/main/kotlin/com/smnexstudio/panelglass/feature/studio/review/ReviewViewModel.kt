@@ -374,8 +374,13 @@ class ReviewViewModel @Inject constructor(
                     TranslationCorrection(StudioTranslator.seriesKey(mangaId), src.trim(), tr.trim(), b.kind),
                 )
             }
-            // A short corrected name/term also belongs in the editable glossary, outranking name memory.
-            if (src.trim().length <= GlossaryEntry.MAX_CHARS && tr.trim().length <= GlossaryEntry.MAX_CHARS) {
+            // A short corrected name/term also belongs in the editable glossary, outranking name
+            // memory. A whole structured label does not: as a glossary row it poisons matching,
+            // prompts and quality checks on every later redo; the correction above already
+            // remembers the exact line.
+            val termLike = src.trim().split(Regex("\\s+")).size <= 3 &&
+                !Regex("""(?i)A\.?K\.?A\.?|\bAGENT\b|\bPHD\b|[?!;:]""").containsMatchIn(src)
+            if (termLike && src.trim().length <= GlossaryEntry.MAX_CHARS && tr.trim().length <= GlossaryEntry.MAX_CHARS) {
                 runCatching {
                     glossary.upsert(GlossaryEntry(seriesKey = StudioTranslator.seriesKey(mangaId), source = src.trim(), target = tr.trim()))
                 }

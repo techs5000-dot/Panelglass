@@ -70,8 +70,9 @@ object NameMemory {
             val target = if (acronym != null) transliterate(acronym.joinToString("")) else transliterate(clean)
             if (target.isNotBlank()) out += Detected(canonical, target)
         }
-        for ((text, kind) in items) {
+        for ((rawText, kind) in items) {
             if (kind == RegionKind.SFX) continue
+            val text = normalizeOcrLabel(rawText)
             val tokens = TOKEN.findAll(text).map { it.value }.toList()
             if (tokens.isEmpty()) continue
             val upper = tokens.map { it.trimEnd('.').uppercase() }
@@ -85,6 +86,12 @@ object NameMemory {
                     ACRONYM.matches(tokens[i]) -> add(tokens[i].trimEnd('.'))
                 }
             }
+            // Structured components are learned even when flat caption lettering was classified
+            // ENCLOSED: the person before A.K.A./a credential is exactly what Gemma drops.
+            Regex("""(?i)^(.+?)\s*\(?\s*A\.?K\.?A\.?\s+.+?\)?\.?$""").matchEntire(text.trim())
+                ?.let { add(it.groupValues[1]) }
+            Regex("""(?i)^(.+?),?\s+(?:PHD|MD|DDS)\.?$""").matchEntire(text.trim())
+                ?.let { add(it.groupValues[1]) }
             // A short caption/free label of name-like words only: "LEO FITZ.", "BATTLECARRIER
             // PERICLES.", "STAMFORD, CONNECTICUT." A label holding a common word is a phrase.
             if (kind == RegionKind.CAPTION || kind == RegionKind.FREE || kind == RegionKind.IN_SCENE) {
@@ -131,8 +138,8 @@ object NameMemory {
      */
     fun labelTranslation(source: String, kind: RegionKind, glossary: Map<String, String>, notes: String = ""): String? {
         if (kind == RegionKind.SFX) return null
-        val text = source.replace(Regex("\\s+"), " ").trim()
-        if (text.isEmpty() || text.any { it in "?!;:" } || "..." in text) return null
+        val text = normalizeOcrLabel(source)
+        if (text.isEmpty() || text.any { it in "?!;" } || "..." in text) return null
 
         fun remembered(name: String): String? =
             glossary.entries.firstOrNull { it.key.trim().equals(name.trim(), ignoreCase = true) }
@@ -194,23 +201,23 @@ object NameMemory {
             }
             return "$name، $credential."
         }
-        Regex("""(?i)^((?:[A-Za-z]\.){2,}[A-Za-z]?\.?|[A-Z]{3,})\s+AGENT\s+(.+?)\.?$""").matchEntire(text)?.let { m ->
+        Regex("""(?i)^((?:[A-Za-z]\.){2,}[A-Za-z]?\.?|[A-Z]{3,})[,\s]+AGENT[:\s]+(.+?)\.?$""").matchEntire(text)?.let { m ->
             val organisation = rendering(m.groupValues[1]) ?: return null
             val personName = m.groupValues[2].trim()
             val person = rendering(personName) ?: return null
-            val female = Regex("""(?im)^\s*-\s*${Regex.escape(personName)}\b[^\n]*\bfemale\b""").containsMatchIn(notes)
-            val male = Regex("""(?im)^\s*-\s*${Regex.escape(personName)}\b[^\n]*\bmale\b""").containsMatchIn(notes)
+            val female = Regex("""(?im)^\s*-\s*[^\n]*\b${Regex.escape(personName)}\b[^\n]*\bfemale\b""").containsMatchIn(notes)
+            val male = Regex("""(?im)^\s*-\s*[^\n]*\b${Regex.escape(personName)}\b[^\n]*\bmale\b""").containsMatchIn(notes)
             return when {
                 female -> "وكيلة $organisation $person."
                 male -> "وكيل $organisation $person."
                 else -> "$organisation: $person."
             }
         }
-        Regex("""(?i)^AGENT\s+(.+?)\.?$""").matchEntire(text)?.let { m ->
+        Regex("""(?i)^AGENT[:\s]+(.+?)\.?$""").matchEntire(text)?.let { m ->
             val personName = m.groupValues[1].trim()
             val person = rendering(personName) ?: return null
-            val female = Regex("""(?im)^\s*-\s*${Regex.escape(personName)}\b[^\n]*\bfemale\b""").containsMatchIn(notes)
-            val male = Regex("""(?im)^\s*-\s*${Regex.escape(personName)}\b[^\n]*\bmale\b""").containsMatchIn(notes)
+            val female = Regex("""(?im)^\s*-\s*[^\n]*\b${Regex.escape(personName)}\b[^\n]*\bfemale\b""").containsMatchIn(notes)
+            val male = Regex("""(?im)^\s*-\s*[^\n]*\b${Regex.escape(personName)}\b[^\n]*\bmale\b""").containsMatchIn(notes)
             return when {
                 female -> "الوكيلة $person."
                 male -> "الوكيل $person."
@@ -221,6 +228,24 @@ object NameMemory {
         val label = text.trimEnd('.').trim()
         if (!isNameLike(label)) return null
         return rendering(label)?.let { "$it." }
+    }
+
+    /**
+     * OCR spacing variants of the same label: "S. H. I. E. L. D.", "S H I E L D AGENT",
+     * "A. K. A.", "PH.D.". Collapsed before matching so one spacing choice cannot send a
+     * structured label back to the model.
+     */
+    internal fun normalizeOcrLabel(source: String): String {
+        var text = source.replace(Regex("\\s+"), " ").trim()
+        text = text.replace(Regex("""(?i)\bA\.\s*K\.\s*A\.""") , "A.K.A.")
+        text = text.replace(Regex("""(?i)\bP\.?H\.?D\.?\b"""), "PHD")
+        text = text.replace(Regex("""\b(?:[A-Z]\.\s*){2,}[A-Z]\.?(?=\s|$)""")) { m ->
+            m.value.filter { it.isLetter() }.toList().joinToString(".") + "."
+        }
+        text = text.replace(Regex("""\b(?:[A-Z]\s+){2,}[A-Z](?=\s+AGENT\b)""")) { m ->
+            m.value.filter { it.isLetter() }.toList().joinToString(".") + "."
+        }
+        return text
     }
 
     private fun isNameLike(text: String): Boolean {

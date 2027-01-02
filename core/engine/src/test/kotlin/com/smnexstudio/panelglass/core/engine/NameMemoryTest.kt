@@ -225,6 +225,26 @@ class NameMemoryTest {
             NameMemory.labelTranslation("S.H.I.E.L.D. AGENT MELINDA MAY.", RegionKind.ENCLOSED, poisoned, notes = "- MELINDA MAY: female, she/her"),
         )
         assertEquals("جيما سيمونز، دكتوراه في العلوم.", NameMemory.labelTranslation("JEMMA SIMMONS, PHD.", RegionKind.FREE, poisoned))
+        // OCR spacing variants and the real notes format (Arabic name first, English in parens).
+        assertEquals(
+            "وكيلة شيلد ميليندا ماي.",
+            NameMemory.labelTranslation(
+                "S. H. I. E. L. D. AGENT: MELINDA MAY", RegionKind.ENCLOSED, glossary,
+                notes = "- ميليندا ماي (MELINDA MAY): female, she/her",
+            ),
+        )
+        assertTrue(NameMemory.labelTranslation("S H I E L D AGENT MELINDA MAY.", RegionKind.ENCLOSED, glossary)?.contains("شيلد") == true)
+        assertTrue(NameMemory.labelTranslation("BOBBI MORSE (A. K. A. MOCKINGBIRD).", RegionKind.ENCLOSED, glossary)?.contains("بوبي مورس") == true)
+        assertTrue(NameMemory.labelTranslation("JEMMA SIMMONS, PH.D.", RegionKind.ENCLOSED, glossary)?.startsWith("جيما سيمونز") == true)
+        val enclosedLearned = NameMemory.detect(
+            listOf(
+                "BOBBI MORSE (A.K.A. MOCKINGBIRD)." to RegionKind.ENCLOSED,
+                "JEMMA SIMMONS, PHD." to RegionKind.ENCLOSED,
+                "S. H. I. E. L. D. AGENT MELINDA MAY." to RegionKind.ENCLOSED,
+            ),
+            emptyMap(),
+        ).map { it.source }
+        assertTrue("BOBBI MORSE" in enclosedLearned && "JEMMA SIMMONS" in enclosedLearned && "S.H.I.E.L.D." in enclosedLearned, enclosedLearned.toString())
         val bobbi = NameMemory.labelTranslation("BOBBI MORSE (A.K.A. MOCKINGBIRD).", RegionKind.FREE, poisoned)
         assertTrue(bobbi != null && bobbi.contains("موكينغبيرد") && bobbi != "موكينغبيرد (المعروف باسم موكينغبيرد).", bobbi.toString())
     }
