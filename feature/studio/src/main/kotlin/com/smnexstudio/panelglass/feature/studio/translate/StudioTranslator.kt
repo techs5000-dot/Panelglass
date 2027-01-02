@@ -169,12 +169,11 @@ class StudioTranslator @Inject constructor(
         val s = settings.current()
         (resolver.resolve(s.engineId) as? EngineResolution.Failed)?.let { return Setup.Refused(it.failure) }
         return Setup.Ready(
-            TranslateConfig(
-                src = manga.srcLang, tgt = chapter.language ?: manga.tgtLang, engineId = s.engineId,
-                sfxMode = s.sfxMode, freeTextMode = s.freeTextMode, fontId = s.readerFontId, contextMode = s.contextMode,
+            // Resolve through Settings so model/endpoint and every cache-affecting mode match the reader path.
+            s.resolve(null).copy(
+                src = manga.srcLang, tgt = chapter.language ?: manga.tgtLang,
                 // The manga's own glossary (the "Remember this effect" entries, later).
                 seriesKey = seriesKey(manga.id),
-                notes = s.translationNotes,
             ),
         )
     }
@@ -254,10 +253,13 @@ class StudioTranslator @Inject constructor(
     private fun applied(b: Bubble, out: com.smnexstudio.panelglass.core.pipeline.TranslationPipeline.StudioTranslation, i: Int, scale: Float): Bubble {
         val readNow = b.region?.unread == true
         val region = out.regions.getOrNull(i)?.let { RegionScale.scale(it, 1f / scale) }
+        val reasons = out.review[i].orEmpty()
         return b.copy(
             translatedText = out.translations.getOrNull(i).orEmpty(),
             sourceText = if (readNow) region?.text.orEmpty() else b.sourceText,
             region = if (readNow) region?.copy(mask = null) ?: b.region else b.region,
+            needsReview = reasons.isNotEmpty(),
+            reviewReason = reasons.joinToString(", "),
         )
     }
 
@@ -495,11 +497,16 @@ class StudioTranslator @Inject constructor(
             return TextRegion(bbox = box, kind = b.kind, text = b.sourceText, container = box)
         }
 
-        /** The last two lines of a page that has them: continuity context for the next page. */
+        /** The last blocks of a page that cleared review: compact continuity context for the next page. */
         fun contextOf(bubbles: List<Bubble>): List<ContextPair> = bubbles
-            .filter { !it.ignored && it.sourceText.isNotBlank() && it.translatedText.isNotBlank() }
-            .map { ContextPair(it.sourceText, it.translatedText) }
-            .takeLast(2)
+            .filter { !it.ignored && !it.needsReview && it.sourceText.isNotBlank() && it.translatedText.isNotBlank() }
+            .map {
+                ContextPair(
+                    it.sourceText, it.translatedText,
+                    com.smnexstudio.panelglass.core.engine.TranslationQuality.roleOf(it.kind, it.sourceText),
+                )
+            }
+            .takeLast(com.smnexstudio.panelglass.core.engine.TranslationQuality.CONTEXT_BLOCKS)
     }
 }
 

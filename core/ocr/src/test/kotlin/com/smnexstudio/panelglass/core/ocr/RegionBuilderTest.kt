@@ -62,6 +62,9 @@ class RegionBuilderTest {
         assertEquals(1, out.size)
         assertNull(out[0].seed)
         assertEquals("ドドン", out[0].region.text)
+        // The detector box is the free caption's footprint; a null container clipped
+        // second lines/outlines out of cleaning and left them as residue.
+        assertEquals(IntRect(0, 0, 70, 60), out[0].region.container)
     }
 
     /** A logo read as dots used to join the caption under it and turn the pair into one page-wide free-text region. */

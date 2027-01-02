@@ -12,31 +12,47 @@ import org.junit.jupiter.api.Test
 
 class PanelCutterTest {
 
-    private fun createSyntheticPageWithGutters(width: Int = 800, height: Int = 1200): Raster {
+    private fun createSyntheticPageWithGutters(
+        width: Int = 800,
+        height: Int = 1200,
+        gutter: Int = (0xFF shl 24) or (0xFF shl 16) or (0xFF shl 8) or 0xFF,
+        panel: Int = 0xFF shl 24,
+    ): Raster {
         // Create 2x2 panel layout:
         // Top panels: [50, 50, 380, 550], [420, 50, 750, 550]
         // Gutter H: 550..650 (100px)
         // Gutter V: 380..420 (40px)
         // Bottom panels: [50, 650, 380, 1150], [420, 650, 750, 1150]
-        val white = (0xFF shl 24) or (0xFF shl 16) or (0xFF shl 8) or 0xFF
-        val black = (0xFF shl 24)
-        val argb = IntArray(width * height) { white }
+        val argb = IntArray(width * height) { gutter }
         val raster = Raster(width, height, argb)
 
-        fun fillDark(rect: IntRect) {
+        fun fillPanel(rect: IntRect) {
             for (y in rect.top until rect.bottom) {
                 for (x in rect.left until rect.right) {
-                    raster.set(x, y, black)
+                    raster.set(x, y, panel)
                 }
             }
         }
 
-        fillDark(IntRect(80, 80, 350, 520))
-        fillDark(IntRect(450, 80, 720, 520))
-        fillDark(IntRect(80, 680, 350, 1120))
-        fillDark(IntRect(450, 680, 720, 1120))
+        fillPanel(IntRect(80, 80, 350, 520))
+        fillPanel(IntRect(450, 80, 720, 520))
+        fillPanel(IntRect(80, 680, 350, 1120))
+        fillPanel(IntRect(450, 680, 720, 1120))
 
         return raster
+    }
+
+    private fun sourceOf(raster: Raster): PixelSource = object : PixelSource {
+        override val width = raster.width
+        override val height = raster.height
+        override fun crop(rect: IntRect): Raster {
+            val r = rect.clamp(width, height)
+            val out = IntArray(r.width * r.height)
+            for (y in 0 until r.height) {
+                System.arraycopy(raster.argb, (r.top + y) * width + r.left, out, y * r.width, r.width)
+            }
+            return Raster(r.width, r.height, out)
+        }
     }
 
     @Test
@@ -68,6 +84,29 @@ class PanelCutterTest {
         }
     }
 
+    /** Western comics: black gutters still cut, and panels read left-to-right, top-to-bottom. */
+    @Test
+    fun `dark gutters cut and English panels read left to right`() {
+        val black = 0xFF shl 24
+        val lightPanel = (0xFF shl 24) or (170 shl 16) or (170 shl 8) or 170
+        val raster = createSyntheticPageWithGutters(gutter = black, panel = lightPanel)
+        val panels = PanelCutter().segment(sourceOf(raster), rtl = false)
+
+        assertTrue(panels.size >= 4, "black gutters should segment the page, got ${panels.size}: ${panels.map { it.bounds }}")
+        val quadrants = panels.map { panel ->
+            (if (panel.bounds.centerX < 400) "L" else "R") + if (panel.bounds.centerY < 600) "T" else "B"
+        }
+        assertEquals(listOf("LT", "RT", "LB", "RB"), quadrants.distinct().take(4))
+    }
+
+    @Test
+    fun `a uniform black line is a gutter and a mid-tone line is not`() {
+        val cutter = PanelCutter()
+        assertTrue(cutter.isGutterLine(IntArray(100) { 0 }, thr = 0))
+        assertTrue(cutter.isGutterLine(IntArray(100) { 255 }, thr = 0))
+        assertTrue(!cutter.isGutterLine(IntArray(100) { 170 }, thr = 0))
+    }
+
     @Test
     fun `orders regions according to panel order`() {
         val panels = listOf(
@@ -95,5 +134,28 @@ class PanelCutterTest {
         assertEquals("Top Right Bubble", ordered[0].text)
         assertEquals("Top Left Bubble", ordered[1].text)
         assertEquals("Bottom Bubble", ordered[2].text)
+    }
+
+    @Test
+    fun `orders English regions left to right within a panel row`() {
+        val panels = listOf(
+            PanelCutter.Panel(IntRect(0, 0, 400, 500), index = 0),
+            PanelCutter.Panel(IntRect(400, 0, 800, 500), index = 1),
+            PanelCutter.Panel(IntRect(0, 500, 800, 1000), index = 2),
+        )
+        fun regionAt(x: Int, y: Int, text: String) = TextRegion(
+            bbox = IntRect(x, y, x + 50, y + 50),
+            kind = RegionKind.ENCLOSED,
+            angle = 0f,
+            vertical = false,
+            text = text,
+            lines = listOf(TextLine(IntRect(x, y, x + 50, y + 50), text, false, 0f, 1f)),
+        )
+        val ordered = PanelCutter().orderRegions(
+            listOf(regionAt(600, 100, "right"), regionAt(200, 700, "bottom"), regionAt(100, 100, "left")),
+            panels,
+            rtl = false,
+        )
+        assertEquals(listOf("left", "right", "bottom"), ordered.map { it.text })
     }
 }

@@ -19,6 +19,7 @@ import android.net.Uri
 import com.smnexstudio.panelglass.core.model.SfxEdit
 import com.smnexstudio.panelglass.core.model.SfxEditMode
 import com.smnexstudio.panelglass.core.model.GlossaryEntry
+import com.smnexstudio.panelglass.core.model.TranslationCorrection
 import com.smnexstudio.panelglass.core.data.repo.GlossaryRepository
 import com.smnexstudio.panelglass.core.render.SfxRenderer
 import com.smnexstudio.panelglass.core.ocr.LamaInpainter
@@ -360,9 +361,31 @@ class ReviewViewModel @Inject constructor(
         val src = draftSource.value[id] ?: b.sourceText
         val tr = draftTranslation.value[id] ?: b.translatedText
         if (src == b.sourceText && tr == b.translatedText) return
-        val after = b.copy(sourceText = src, translatedText = tr)
+        val after = b.copy(sourceText = src, translatedText = tr, needsReview = false, reviewReason = "")
         // The texts only, onto the stored row: [b] may predate a style saved a moment ago (issue #39).
-        repo.editBubble(id) { it.copy(sourceText = src, translatedText = tr) }
+        // A human edit clears the quality-gate flag: the reader has now reviewed this block.
+        repo.editBubble(id) { it.copy(sourceText = src, translatedText = tr, needsReview = false, reviewReason = "") }
+        // Remember the correction for the whole series: exact lines are answered from memory later,
+        // near ones are shown to the engine as the reader's own examples.
+        val mangaId = manga.value?.id
+        if (mangaId != null && src.isNotBlank() && tr.isNotBlank() && tr != b.translatedText) {
+            runCatching {
+                glossary.rememberCorrection(
+                    TranslationCorrection(StudioTranslator.seriesKey(mangaId), src.trim(), tr.trim(), b.kind),
+                )
+            }
+            // A short corrected name/term also belongs in the editable glossary, outranking name
+            // memory. A whole structured label does not: as a glossary row it poisons matching,
+            // prompts and quality checks on every later redo; the correction above already
+            // remembers the exact line.
+            val termLike = src.trim().split(Regex("\\s+")).size <= 3 &&
+                !Regex("""(?i)A\.?K\.?A\.?|\bAGENT\b|\bPHD\b|[?!;:]""").containsMatchIn(src)
+            if (termLike && src.trim().length <= GlossaryEntry.MAX_CHARS && tr.trim().length <= GlossaryEntry.MAX_CHARS) {
+                runCatching {
+                    glossary.upsert(GlossaryEntry(seriesKey = StudioTranslator.seriesKey(mangaId), source = src.trim(), target = tr.trim()))
+                }
+            }
+        }
         if (record) record(Edit(undo = { putTexts(b) }, redo = { putTexts(after) }))
     }
 

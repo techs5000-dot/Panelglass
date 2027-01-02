@@ -59,12 +59,31 @@ object SfxRenderer {
     private fun label(b: Bubble, e: SfxEdit, tgt: Lang): String =
         b.translatedText.trim().let { if (e.style.uppercase) it.uppercase(Locale.forLanguageTag(tgt.code)) else it }
 
+    /** Arabic target or Arabic-script lettering: joined glyphs must stay on one shaped baseline. */
+    internal fun isArabic(text: String, tgt: Lang): Boolean = RegionRenderer.isArabicSfx(text, tgt)
+
+    /** Curved-path lettering is only for scripts whose glyphs do not join. */
+    internal fun drawsOnPath(text: String, tgt: Lang): Boolean = !isArabic(text, tgt)
+
+    /**
+     * The transform actually drawn. A tall CJK effect starts near-vertical; Arabic lettering is turned back to the
+     * nearest readable horizontal axis instead of being laid on its side. Other transform parts are preserved.
+     */
+    internal fun effectiveTransform(e: SfxEdit, text: String, tgt: Lang): SfxTransform {
+        val t = e.transform
+        if (!isArabic(text, tgt)) return t
+        val rotation = if (kotlin.math.abs(t.rotationDeg) <= 45f) t.rotationDeg
+            else if (t.rotationDeg > 0f) t.rotationDeg - 90f else t.rotationDeg + 90f
+        return t.copy(rotationDeg = rotation, curve = 0f)
+    }
+
     /** Sets up [p] for [b]: font, colours, and the base size that fits the effect's box before its own scale. */
     private fun setUp(p: TextPaint, b: Bubble, e: SfxEdit, tgt: Lang, text: String) {
         val s = e.style
         p.typeface = StudioFonts.typeface(s.fontId, tgt, s.bold, s.italic, FontRole.SFX)
         p.textLocales = LocaleList(Locale.forLanguageTag(tgt.code))
-        p.letterSpacing = s.letterSpacing
+        // Letter-spacing breaks Arabic joining; presets such as RUMBLE must not apply it to Arabic.
+        p.letterSpacing = if (isArabic(text, tgt)) 0f else s.letterSpacing
         p.textSkewX = 0f
         val box = PolygonFit.bounds(b.polygon)
         val length = max(box.width, box.height) * 0.95f
@@ -116,24 +135,30 @@ object SfxRenderer {
         val outlineW = (if (e.style.outlineWidthPx > 0f) e.style.outlineWidthPx * scale else p.fill.textSize * 0.12f)
         val half = p.fill.measureText(text) / 2f + p.fill.textSize * 0.2f
         val baseline = -(p.fill.ascent() + p.fill.descent()) / 2f
-        val pth = path(half, baseline, e.transform.curve)
+        val transform = effectiveTransform(e, text, tgt)
+        val pth = path(half, baseline, transform.curve)
+        val onPath = drawsOnPath(text, tgt)
+        fun drawLabel(paint: TextPaint) {
+            if (onPath) canvas.drawTextOnPath(text, pth, 0f, 0f, paint)
+            else canvas.drawText(text, 0f, baseline, paint)
+        }
         canvas.save()
-        canvas.concat(matrix(e.transform, scale))
+        canvas.concat(matrix(transform, scale))
         p.stroke.set(p.fill)
         p.stroke.style = Paint.Style.STROKE
         p.stroke.strokeJoin = Paint.Join.ROUND
         e.style.outerOutlineColor?.let { outer ->
             p.stroke.color = outer
             p.stroke.strokeWidth = outlineW * 2f + (if (e.style.outerOutlineWidthPx > 0f) e.style.outerOutlineWidthPx * scale * 2f else outlineW * 2f)
-            canvas.drawTextOnPath(text, pth, 0f, 0f, p.stroke)
+            drawLabel(p.stroke)
         }
         if (Color.alpha(outline) > 0 && outlineW > 0f) {
             p.stroke.color = outline
             p.stroke.strokeWidth = outlineW * 2f // centred on the glyph edge: half of it shows
-            canvas.drawTextOnPath(text, pth, 0f, 0f, p.stroke)
+            drawLabel(p.stroke)
         }
         p.fill.color = fill
-        canvas.drawTextOnPath(text, pth, 0f, 0f, p.fill)
+        drawLabel(p.fill)
         canvas.restore()
         p.fill.letterSpacing = 0f
     }
@@ -148,10 +173,11 @@ object SfxRenderer {
         val text = label(b, e, tgt).ifEmpty { b.sourceText.ifEmpty { return null } }
         val p = TextPaint(Paint.ANTI_ALIAS_FLAG)
         setUp(p, b, e, tgt, text)
+        val transform = effectiveTransform(e, text, tgt)
         val half = p.measureText(text) / 2f + p.textSize * 0.2f
-        val up = p.textSize * 0.6f + kotlin.math.abs(e.transform.curve) * half * 0.5f
+        val up = p.textSize * 0.6f + kotlin.math.abs(transform.curve) * half * 0.5f
         val pts = floatArrayOf(-half, -up, half, -up, half, up, -half, up)
-        matrix(e.transform, 1f).mapPoints(pts)
+        matrix(transform, 1f).mapPoints(pts)
         return (0 until 4).map { Pt(pts[it * 2], pts[it * 2 + 1]) }
     }
 

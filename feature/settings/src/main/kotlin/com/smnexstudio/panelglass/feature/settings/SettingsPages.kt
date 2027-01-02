@@ -426,6 +426,7 @@ private fun ModelsPage(vm: SettingsViewModel, sheets: SettingsSheets, onBack: ((
     val s by vm.settings.collectAsStateWithLifecycle()
     val storage by vm.storage.collectAsStateWithLifecycle()
     val mangaOcr by vm.mangaOcrState.collectAsStateWithLifecycle()
+    val englishOcr by vm.englishOcrState.collectAsStateWithLifecycle()
     val lama by vm.lamaState.collectAsStateWithLifecycle()
     val packs by vm.packState.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -434,6 +435,7 @@ private fun ModelsPage(vm: SettingsViewModel, sheets: SettingsSheets, onBack: ((
         storage?.let { st ->
             val sizes = vm.localModels.map { m -> m.label to ((vm.modelStates.getValue(m).collectAsStateWithLifecycle().value as? ModelState.Ready)?.sizeBytes ?: 0L) } +
                 listOf(stringResource(UiR.string.model_manga_ocr) to ((mangaOcr as? ModelState.Ready)?.sizeBytes ?: 0L),
+                    stringResource(UiR.string.model_english_ocr) to ((englishOcr as? ModelState.Ready)?.sizeBytes ?: 0L),
                     stringResource(UiR.string.model_lama) to ((lama as? ModelState.Ready)?.sizeBytes ?: 0L),
                     stringResource(UiR.string.packs_title) to st.packs)
             val used = st.models + st.packs
@@ -503,6 +505,14 @@ private fun ModelsPage(vm: SettingsViewModel, sheets: SettingsSheets, onBack: ((
                 stringResource(UiR.string.model_manga_ocr), "manga-ocr", 140, mangaOcr,
                 readyNote = stringResource(UiR.string.model_manga_ready), missingNote = stringResource(UiR.string.model_manga_missing),
                 onDownload = { vm.downloadMangaOcr() }, onCancel = { vm.cancelMangaOcr() }, onDelete = { vm.deleteMangaOcr() },
+            )
+            CardDivider()
+            ModelRow(
+                stringResource(UiR.string.model_english_ocr), "PP-OCRv5", 8, englishOcr,
+                readyNote = stringResource(UiR.string.model_english_ocr_ready),
+                missingNote = stringResource(UiR.string.model_english_ocr_missing),
+                onDownload = { vm.downloadEnglishOcr() }, onCancel = { vm.cancelEnglishOcr() },
+                onDelete = { vm.deleteEnglishOcr() },
             )
             CardDivider()
             // LaMa needs 4 GB of RAM: on a smaller phone the row says so instead of offering the download.

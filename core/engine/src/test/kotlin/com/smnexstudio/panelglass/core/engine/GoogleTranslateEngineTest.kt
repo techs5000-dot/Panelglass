@@ -112,6 +112,54 @@ class GoogleTranslateEngineTest {
     }
 
     @Test
+    fun englishGlossaryTermsWithArabicRenderingsGoInBeforeTranslation() = runBlocking {
+        val seen = ArrayList<String>()
+        val recording = object : PairTranslator {
+            override suspend fun prepare() {}
+            override suspend fun translate(text: String): String {
+                synchronized(seen) { seen += text }
+                return text.replace("is here", "هنا")
+            }
+        }
+        val engine = GoogleTranslateEngine().apply { translatorFactory = { _, _ -> recording } }
+        val out = engine.translate(
+            TranslateRequest(
+                listOf(item(0, "Batman is here. BatmanReturns is not.")),
+                Lang.EN,
+                Lang.AR,
+                glossary = mapOf("Bat" to "خفاش", "Batman" to "باتمان"),
+            ),
+        )
+        // Longest term first, whole-word only: Batman is substituted, the inside of BatmanReturns is not.
+        assertEquals(listOf("باتمان is here. BatmanReturns is not."), seen)
+        assertEquals("باتمان هنا. BatmanReturns is not.", out.single().text)
+    }
+
+    @Test
+    fun latinGlossaryRenderingsAreNotInsertedIntoLatinSourceText() = runBlocking {
+        val seen = ArrayList<String>()
+        val recording = object : PairTranslator {
+            override suspend fun prepare() {}
+            override suspend fun translate(text: String): String {
+                synchronized(seen) { seen += text }
+                return "Batman está aquí"
+            }
+        }
+        val engine = GoogleTranslateEngine().apply { translatorFactory = { _, _ -> recording } }
+        val out = engine.translate(
+            TranslateRequest(
+                listOf(item(0, "Batman is here")),
+                Lang.EN,
+                Lang.ES,
+                glossary = mapOf("Batman" to "El Caballero Oscuro"),
+            ),
+        )
+        // ML Kit sees the English source; the Spanish rendering is applied to its output instead.
+        assertEquals(listOf("Batman is here"), seen)
+        assertEquals("El Caballero Oscuro está aquí", out.single().text)
+    }
+
+    @Test
     fun koreanPassesThroughUnprepared() = runBlocking {
         val engine = GoogleTranslateEngine().apply { translatorFactory = { _, _ -> Scripted(mapOf("레온 씨" to "Mr. Leon")) } }
         assertEquals("Mr. Leon", engine.translate(TranslateRequest(listOf(item(0, "레온 씨")), Lang.KO, Lang.EN)).single().text)

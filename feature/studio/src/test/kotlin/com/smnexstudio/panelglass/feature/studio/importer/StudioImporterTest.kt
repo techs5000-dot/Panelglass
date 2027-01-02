@@ -169,11 +169,23 @@ class StudioImporterTest {
         val pack = cbz("Chapter 1.cbz" to cbz("01.png" to Fixtures.png(40, 60)), "Chapter 2.cbr" to Fixtures.rar())
         val staging = importer.archive(serve("pack.zip", pack)) { _, _ -> }
         assertEquals(listOf("Chapter 1/01.png"), staging.pages.map { it.name })
-        assertEquals(listOf("Chapter 2.cbr" to SkipReason.UNSUPPORTED_FORMAT), staging.skipped)
+        assertEquals(listOf("Chapter 2.cbr" to SkipReason.UNREADABLE), staging.skipped)
     }
 
-    @Test fun aRarOrSomethingElseIsRefusedAndLeavesNothing() {
-        assertEquals(ImportRefused.Reason.RAR, refusal { importer.archive(serve("chapter.cbr", Fixtures.rar())) { _, _ -> } })
+    @Test fun aCbrIsStagedWithItsComicInfoAndTitle() = runBlocking<Unit> {
+        val info = "<ComicInfo><Series>Invented Series</Series><Number>3</Number></ComicInfo>"
+        val bytes = Fixtures.rar5(
+            listOf("02.png" to Fixtures.png(40, 60), "01.png" to Fixtures.png(40, 60), "ComicInfo.xml" to info.toByteArray()),
+        )
+        val staging = importer.archive(serve("Invented Series 03.cbr", bytes)) { _, _ -> }
+        assertEquals(listOf("01.png", "02.png"), staging.pages.map { it.name })
+        assertEquals("Invented Series", staging.comicInfo?.series)
+        assertEquals("Invented Series 03", staging.sourceName)
+        assertEquals(emptyList<String>(), File(context.cacheDir, "import").list()?.toList().orEmpty())
+    }
+
+    @Test fun aDamagedRarOrSomethingElseIsRefusedAndLeavesNothing() {
+        assertEquals(ImportRefused.Reason.NOT_AN_ARCHIVE, refusal { importer.archive(serve("chapter.cbr", Fixtures.rar())) { _, _ -> } })
         assertEquals(ImportRefused.Reason.NOT_AN_ARCHIVE, refusal { importer.archive(serve("notes.cbz", "invented".toByteArray())) { _, _ -> } })
         assertEquals(emptyList<String>(), leftovers())
     }

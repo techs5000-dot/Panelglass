@@ -222,6 +222,10 @@ data class Bubble(
     val sfx: SfxEdit? = null,
     /** A false detection the user dismissed: kept so a re-detect does not bring it back, never drawn. */
     val ignored: Boolean = false,
+    /** The quality gate held this translation: it is listed for review instead of trusted silently. */
+    val needsReview: Boolean = false,
+    /** Why it was held (quality-gate issue names), shown in the editor. */
+    val reviewReason: String = "",
 )
 
 /** What a brush stroke does to the clean layer: removes what is under it, or brings the original back. */

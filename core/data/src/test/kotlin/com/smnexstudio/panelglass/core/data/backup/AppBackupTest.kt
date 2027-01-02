@@ -87,7 +87,7 @@ class AppBackupTest {
         p.settings.setCustomBaseUrl("https://api.example.com/v1")
         val json = Json.parseToJsonElement(String(bytes(p, p.backup.create("1.0.0")))).jsonObject
         assertEquals(
-            setOf("format", "version", "createdAt", "appVersion", "sites", "glossary", "seriesNotes", "translationNotes"),
+            setOf("format", "version", "createdAt", "appVersion", "sites", "glossary", "seriesNotes", "corrections", "translationNotes"),
             json.keys,
         )
         assertFalse("other settings stay out", "api.example.com" in json.toString() || "GEMINI" in json.toString())

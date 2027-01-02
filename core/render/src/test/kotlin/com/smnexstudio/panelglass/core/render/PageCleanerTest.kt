@@ -62,6 +62,63 @@ class PageCleanerTest {
         assertEquals(0, inkLeft(out, IntRect(100, 105, 148, 195)))
     }
 
+    /** White caption ink on dark art: the fallback mask takes the dark ground, not white (a blank strip). */
+    @Test fun aFreeCaptionMaskTakesItsGroundColourNotWhite() {
+        val dark = Raster.rgb(30, 30, 60)
+        val r = Raster.solid(300, 300, dark)
+        val box = IntRect(80, 120, 220, 160)
+        for (y in box.top until box.bottom) for (x in box.left until box.right) r.set(x, y, white)
+        val caption = TextRegion(
+            bbox = box, kind = RegionKind.FREE, text = "BOBBI MORSE", bgColor = dark, fgColor = white,
+            lines = listOf(TextLine(box, "BOBBI MORSE", fontSizePx = 30f)),
+        )
+        val b = Bubble(
+            id = 1, pageId = 1, order = 0, kind = RegionKind.ENCLOSED,
+            polygon = rect(70f, 110f, 230f, 170f), sourceText = "BOBBI MORSE",
+            translatedText = "بوبي مورس", region = caption,
+        )
+        val out = cleaner.clean(r, listOf(b), emptyList())
+        assertEquals(dark, out[150, 140], "mask must be the caption's ground so white ink reads on it")
+    }
+
+
+    @Test fun aCaptionSecondLineOutsideTheOcrBoxIsCleaned() {
+        // STAMFORD, CONNECTICUT: the OCR box/polygon held the first line, the second line sat
+        // below it inside the detector container and stayed as English residue.
+        val sky = Raster.rgb(120, 170, 210)
+        val page = Raster.solid(300, 300, sky)
+        val first = IntRect(60, 60, 220, 92)
+        val second = IntRect(60, 104, 190, 136)
+        for (box in listOf(first, second)) {
+            var x = box.left + 4
+            while (x < box.right - 8) {
+                // Display lettering: white fill inside a black outline.
+                for (y in box.top + 2 until box.bottom - 2) for (k in 0 until 9) page.set(x + k, y, black)
+                for (y in box.top + 5 until box.bottom - 5) for (k in 2 until 7) page.set(x + k, y, white)
+                x += 14
+            }
+        }
+        val caption = TextRegion(
+            // The production shape: no container, and a pale-sky caption can be classified
+            // ENCLOSED. Neither may clip the second line or its outline out of cleaning.
+            bbox = first, kind = RegionKind.ENCLOSED, text = "STAMFORD, CONNECTICUT.",
+            container = null, bgColor = sky, fgColor = white,
+            lines = listOf(TextLine(first, "STAMFORD,", fontSizePx = 30f)),
+        )
+        val b = Bubble(
+            id = 1, pageId = 1, order = 0, kind = RegionKind.ENCLOSED,
+            polygon = rect(55f, 55f, 230f, 98f), sourceText = "STAMFORD, CONNECTICUT.",
+            translatedText = "ستامفورد، كونيتيكت.", region = caption,
+        )
+        val out = cleaner.clean(page, listOf(b), emptyList())
+        fun whiteLeft(box: IntRect) = (box.top until box.bottom).sumOf { y ->
+            (box.left until box.right).count { x -> out[x, y] == white }
+        }
+        assertEquals(0, whiteLeft(first))
+        assertEquals(0, whiteLeft(second))
+        assertEquals(0, inkLeft(out, second), "the black outline must not survive as letter-shaped shadows")
+    }
+
     @Test fun dismissedBubblesAndUnreplacedSoundEffectsAreKept() {
         val original = page()
         assertTrue(cleaner.clean(original, listOf(bubble(ignored = true)), emptyList()).argb.contentEquals(original.argb))

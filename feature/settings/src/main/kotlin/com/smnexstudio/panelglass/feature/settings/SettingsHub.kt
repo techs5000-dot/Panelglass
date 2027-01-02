@@ -58,7 +58,8 @@ internal fun SettingsHub(
     val storage by vm.storage.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val downloading = (vm.modelStates.values.map { it.collectAsStateWithLifecycle().value } +
-        vm.mangaOcrState.collectAsStateWithLifecycle().value + vm.lamaState.collectAsStateWithLifecycle().value)
+        vm.mangaOcrState.collectAsStateWithLifecycle().value + vm.englishOcrState.collectAsStateWithLifecycle().value +
+        vm.lamaState.collectAsStateWithLifecycle().value)
         .any { it is ModelState.Downloading }
     val appLang = remember { AppLocale.current(context) }
 
@@ -170,7 +171,7 @@ private fun settingsIndex(vm: SettingsViewModel): List<SearchHit> {
             s(UiR.string.settings_notes), s(UiR.string.set_glossary_title), s(UiR.string.studio_role_sfx),
         )) +
         hits(SettingsPage.MODELS, listOf(
-            pageTitle(SettingsPage.MODELS), s(UiR.string.qwen_backend), s(UiR.string.model_manga_ocr), s(UiR.string.model_lama),
+            pageTitle(SettingsPage.MODELS), s(UiR.string.qwen_backend), s(UiR.string.model_manga_ocr), s(UiR.string.model_english_ocr), s(UiR.string.model_lama),
             s(UiR.string.packs_title), s(UiR.string.set_wifi_only), s(UiR.string.set_models_where), s(UiR.string.gpu_precision),
             s(UiR.string.mtp_title),
         ) + vm.localModels.map { it.label }) +

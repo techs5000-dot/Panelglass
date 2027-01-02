@@ -5,6 +5,7 @@ import com.google.mlkit.nl.translate.TranslateLanguage
 import com.google.mlkit.nl.translate.Translation
 import com.google.mlkit.nl.translate.Translator
 import com.google.mlkit.nl.translate.TranslatorOptions
+import com.smnexstudio.panelglass.core.engine.TranslationEcho
 import com.smnexstudio.panelglass.core.engine.TranslationEngine
 import com.smnexstudio.panelglass.core.model.EngineException
 import com.smnexstudio.panelglass.core.model.EngineFailure
@@ -85,7 +86,7 @@ class GoogleTranslateEngine @Inject constructor() : TranslationEngine {
         return coroutineScope {
             req.items.map { item ->
                 async {
-                    val input = sourceGlossary(if (ja) JaPrep.prepare(item.text, names) else item.text, req.glossary)
+                    val input = sourceGlossary(if (ja) JaPrep.prepare(item.text, names) else item.text, req.glossary, req.tgt)
                     val out = try { t.translate(input) } catch (e: Exception) {
                         throw EngineException(EngineFailure.Unavailable(id, "Translation failed"), e)
                     }
@@ -116,18 +117,51 @@ class GoogleTranslateEngine @Inject constructor() : TranslationEngine {
         return if (echoed) Romaji.of(JaPrep.normalize(source).trim(), capitalize = true) else out
     }
 
-    /** Glossary entries keyed by source text (ルフィ → Luffy) go in before translation, so the model never sees them. */
-    private fun sourceGlossary(text: String, glossary: Map<String, String>): String {
+    /**
+     * Glossary entries whose rendering is already in the target writing system go in before translation, so ML Kit
+     * never sees the source term: ルフィ → Luffy, and likewise Batman → باتمان for English-to-Arabic. The old rule
+     * only recognised a CJK key, so an English name could be transliterated some other way and the after-the-fact
+     * substitution would no longer match it. A rendering in the same script as its key (Batman -> Dark Knight for a
+     * Latin-script target) is not inserted here, because ML Kit would read it as source text and translate it again;
+     * [applyGlossary] handles that case after translation.
+     */
+    private fun sourceGlossary(text: String, glossary: Map<String, String>, tgt: Lang): String {
         var s = text
-        for ((k, v) in glossary) if (k.isNotBlank() && k.any(TextNorm::isCjk)) s = s.replace(k, v)
+        val targetScripts = TranslationEcho.scriptsFor(tgt)
+        for ((k, v) in glossary.entries.sortedByDescending { it.key.length }) {
+            if (k.isBlank() || v.isBlank()) continue
+            val renderingIsTargetScript = v.codePoints().anyMatch {
+                Character.isLetter(it) && Character.UnicodeScript.of(it) in targetScripts
+            }
+            val keyIsTargetScript = k.codePoints().anyMatch {
+                Character.isLetter(it) && Character.UnicodeScript.of(it) in targetScripts
+            }
+            if (renderingIsTargetScript && !keyIsTargetScript) s = replaceTerm(s, k, v)
+        }
         return s
     }
 
     /** Entries keyed by target-language text (Demon King → Maou) can only be substituted after the fact. */
     private fun applyGlossary(text: String, glossary: Map<String, String>): String {
         var s = text
-        for ((k, v) in glossary) if (k.isNotBlank()) s = s.replace(k, v, ignoreCase = true)
+        for ((k, v) in glossary.entries.sortedByDescending { it.key.length }) {
+            if (k.isNotBlank()) s = replaceTerm(s, k, v)
+        }
         return s
+    }
+
+    /**
+     * Replace a whole term, longest entries first at the call sites. Latin terms get word boundaries so "Bat"
+     * cannot rewrite the inside of "Batman"; scripts without spaces (Japanese/Chinese) keep plain replacement.
+     */
+    private fun replaceTerm(text: String, term: String, rendering: String): String {
+        val latin = term.any { Character.UnicodeScript.of(it.code) == Character.UnicodeScript.LATIN }
+        return if (latin) {
+            Regex("(?<![\\p{L}\\p{N}])" + Regex.escape(term) + "(?![\\p{L}\\p{N}])", RegexOption.IGNORE_CASE)
+                .replace(text, Regex.escapeReplacement(rendering))
+        } else {
+            text.replace(term, rendering, ignoreCase = true)
+        }
     }
 
     companion object {

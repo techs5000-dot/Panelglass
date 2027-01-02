@@ -78,6 +78,32 @@ class DetectionStageTest {
     }
 
     @Test
+    fun unreadRegionsInOneBalloonAreOneRegionForTheEngineToRead() {
+        val balloon = IntRect(100, 100, 700, 500)
+        fun unread(l: Int, t: Int, r: Int, b: Int) = TextRegion(
+            bbox = IntRect(l, t, r, b), kind = RegionKind.ENCLOSED, text = TextLine.UNREAD,
+            lines = listOf(TextLine.unread(IntRect(l, t, r, b))), container = balloon, state = ReadState.UNREAD,
+        )
+        val out = DetectionStage.mergeSameBalloon(listOf(unread(150, 150, 400, 220), unread(180, 240, 430, 310)), Lang.EN)
+        assertEquals(1, out.size)
+        assertEquals(ReadState.UNREAD, out[0].state)
+        assertEquals(IntRect(150, 150, 430, 310), out[0].bbox)
+        assertEquals(2, out[0].lines.size)
+    }
+
+    @Test
+    fun overlappingUnreadBoxesKeepOnlyTheLargerCrop() {
+        fun unread(l: Int, t: Int, r: Int, b: Int) = TextRegion(
+            bbox = IntRect(l, t, r, b), kind = RegionKind.CAPTION, text = TextLine.UNREAD,
+            lines = listOf(TextLine.unread(IntRect(l, t, r, b))), state = ReadState.UNREAD,
+        )
+        val whole = unread(100, 100, 500, 300)
+        val nested = unread(150, 140, 450, 260)
+        val beside = unread(100, 400, 500, 480)
+        assertEquals(listOf(whole, beside), DetectionStage.dropNested(listOf(nested, whole, beside)))
+    }
+
+    @Test
     fun aBoxSpanningJoinedBalloonsIsNotMerged() {
         // Narrow text far apart in one very wide box: two balloons the detector boxed as one.
         val joined = IntRect(0, 0, 1000, 300)

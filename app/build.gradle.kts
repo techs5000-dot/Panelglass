@@ -28,12 +28,24 @@ android {
     // Release signing comes from the environment only (the release workflow's secrets). Nothing about the key is
     // ever in the repository; without these variables the release APK is built unsigned.
     val releaseKeystore = System.getenv("PANELGLASS_KEYSTORE_FILE")?.let { file(it) }?.takeIf { it.isFile }
+    // Debug signing likewise: CI runners are ephemeral, so the default debug key differs on every
+    // run and each new debug APK refuses to install over the previous one (package conflict),
+    // wiping the reader's downloaded models with the uninstall. A fixed debug keystore supplied
+    // through the environment (CI secrets, see docs/DEBUG_SIGNING.md) makes debug builds update
+    // in place. Without it, local builds keep the platform default debug key.
+    val debugKeystore = System.getenv("PANELGLASS_DEBUG_KEYSTORE_FILE")?.let { file(it) }?.takeIf { it.isFile }
     signingConfigs {
         if (releaseKeystore != null) create("release") {
             storeFile = releaseKeystore
             storePassword = System.getenv("PANELGLASS_KEYSTORE_PASSWORD")
             keyAlias = System.getenv("PANELGLASS_KEY_ALIAS")
             keyPassword = System.getenv("PANELGLASS_KEY_PASSWORD")
+        }
+        if (debugKeystore != null) create("debugFixed") {
+            storeFile = debugKeystore
+            storePassword = System.getenv("PANELGLASS_DEBUG_KEYSTORE_PASSWORD")
+            keyAlias = System.getenv("PANELGLASS_DEBUG_KEY_ALIAS")
+            keyPassword = System.getenv("PANELGLASS_DEBUG_KEY_PASSWORD")
         }
     }
 
@@ -42,6 +54,7 @@ android {
         // comes from src/debug/res. The namespace (R, BuildConfig, class names) stays the same.
         debug {
             applicationIdSuffix = ".debug"
+            signingConfigs.findByName("debugFixed")?.let { signingConfig = it }
         }
         release {
             isMinifyEnabled = true

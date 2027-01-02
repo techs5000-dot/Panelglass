@@ -8,8 +8,11 @@ import com.smnexstudio.panelglass.core.model.EngineFailure
 import com.smnexstudio.panelglass.core.model.EngineId
 import com.smnexstudio.panelglass.core.model.Lang
 import com.smnexstudio.panelglass.core.model.RegionItem
+import com.smnexstudio.panelglass.core.model.ContextPair
 import com.smnexstudio.panelglass.core.model.RegionKind
+import com.smnexstudio.panelglass.core.model.TextRole
 import com.smnexstudio.panelglass.core.model.TranslateRequest
+import com.smnexstudio.panelglass.core.model.TranslationNotes
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
@@ -54,6 +57,28 @@ class LlmContractTest {
         assertTrue(p.contains("ルフィ => Luffy"))
         assertTrue(p.contains("i=1"))
         assertTrue(p.contains("SLAM"))
+    }
+
+    @Test
+    fun pageContractCarriesRoleOrderCorrectionsContextAndQualityFeedback() {
+        val page = listOf(
+            RegionItem(0, "p", RegionKind.CAPTION, "STAMFORD, CONNECTICUT.", order = 0, role = TextRole.TITLE, maxChars = 44),
+            RegionItem(1, "p", RegionKind.ENCLOSED, "Stay sharp.", order = 1, role = TextRole.DIALOGUE, maxChars = 60),
+        )
+        val req = TranslateRequest(
+            page, Lang.EN, Lang.AR,
+            corrections = listOf(ContextPair("Stay sharp.", "خليك منتبه.")),
+            contextSummary = "- [TITLE] SOMEWHERE ELSE. => مكان آخر.",
+            qualityFeedback = mapOf(0 to "ECHO"),
+        )
+        val payload = LlmContract.userPayload(page)
+        assertTrue(payload.contains("\"role\":\"TITLE\"") && payload.contains("\"order\":0") && payload.contains("\"maxChars\":44"), payload)
+        val prompt = LlmContract.systemPrompt(req)
+        assertTrue(prompt.contains("ONE page") && prompt.contains("role TITLE or SIGN"), prompt)
+        assertTrue(prompt.contains("corrected translations") && prompt.contains("خليك منتبه."), prompt)
+        assertTrue(prompt.contains("End of the preceding pages") && prompt.contains("مكان آخر"), prompt)
+        assertTrue(prompt.contains("i=0: ECHO"), prompt)
+        assertTrue(LocalPrompt.payload(page).contains("0: (TITLE) STAMFORD"), LocalPrompt.payload(page))
     }
 
     @Test
@@ -134,6 +159,57 @@ class LlmContractTest {
         assertEquals("Note: it's 3:00.", LocalPrompt.withoutSource("Note: it's 3:00.", "メモ", Lang.EN))
         // A CJK target is never cut: the source script is the right one there.
         assertEquals("예: 예시", LocalPrompt.withoutSource("예: 예시", "例", Lang.KO))
+    }
+
+    @Test
+    fun englishToArabicPromptDoesNotCarryTheEnglishHonorificDefault() {
+        val englishItems = listOf(RegionItem(0, "img", RegionKind.ENCLOSED, "Wait for me."))
+        val prompt = LlmContract.systemPrompt(
+            TranslateRequest(englishItems, Lang.EN, Lang.AR, notes = TranslationNotes.DEFAULT),
+        )
+        assertTrue(prompt.contains("Natural, casual Arabic dialogue"), prompt)
+        assertFalse(prompt.contains("Natural, casual English dialogue"), prompt)
+        assertFalse(prompt.contains("senpai"), prompt)
+        // English SFX examples would bias Arabic lettering toward Latin sound words.
+        assertFalse(prompt.contains("KRAKOOM"), prompt)
+
+        val local = LocalPrompt.system(
+            TranslateRequest(englishItems, Lang.EN, Lang.AR, notes = TranslationNotes.DEFAULT),
+        )
+        assertTrue(local.contains("Natural, casual Arabic dialogue"), local)
+        assertFalse(local.contains("senpai"), local)
+    }
+
+    @Test
+    fun anEnglishEchoForArabicIsMalformedAndNotSalvaged() {
+        val englishItems = listOf(
+            RegionItem(0, "img", RegionKind.ENCLOSED, "Wait for me."),
+            RegionItem(1, "img", RegionKind.ENCLOSED, "I understand now."),
+            RegionItem(2, "img", RegionKind.SFX, "BOOM"),
+        )
+        val raw = """[{"i":0,"text":"Wait for me."},{"i":1,"text":"أفهم الآن."},{"i":2,"text":"BOOM"}]"""
+        val e = assertThrows(EngineException::class.java) {
+            LlmContract.parse(EngineId.GEMINI, raw, englishItems, Lang.EN, Lang.AR)
+        }
+        assertTrue(e.failure is EngineFailure.Malformed)
+        // The Arabic line and the unchanged sound effect are kept; only the echo is asked again.
+        assertEquals(
+            mapOf(1 to "أفهم الآن.", 2 to "BOOM"),
+            LlmContract.salvage(raw, englishItems, Lang.EN, Lang.AR).mapValues { it.value.text },
+        )
+        // A one-word name may stay in Latin script, especially when the glossary says so.
+        val name = listOf(RegionItem(0, "img", RegionKind.CAPTION, "Batman"))
+        assertEquals(
+            listOf("Batman"),
+            LlmContract.parse(
+                EngineId.GEMINI,
+                """[{"i":0,"text":"Batman"}]""",
+                name,
+                Lang.EN,
+                Lang.AR,
+                mapOf("Batman" to "Batman"),
+            ).map { it.text },
+        )
     }
 
     @Test

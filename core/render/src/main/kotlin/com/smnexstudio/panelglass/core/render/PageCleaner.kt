@@ -64,25 +64,89 @@ class PageCleaner @Inject constructor(private val eraser: TextEraser, private va
         // The detected region keeps the colours and glyph size the eraser needs; a drawn bubble gets one from its shape.
         val region = (b.region ?: TextRegion(bbox = shape, kind = b.kind, text = b.sourceText, container = shape))
             .let { r -> r.copy(bbox = (r.bbox.intersect(shape) ?: shape)) }
+        // A caption/free-text polygon is often the tight detector box. Clipping the erase/mask to
+        // it discarded glyph parts the eraser had found in the container (a second line, an
+        // outline), leaving English residue beside the Arabic. Balloons keep their polygon;
+        // lettering on art may clean its container footprint.
+        val container = region.container
+        val footprintBase = if (container == null || container.width > region.bbox.width * 3 ||
+            container.height > max(region.bbox.height * 5, (region.fontSizePx * 7).roundToInt())
+        ) region.bbox else container
+        val ballooned = b.kind == RegionKind.SFX || (b.kind == RegionKind.ENCLOSED && container != null)
+        val footprint = if (ballooned) shape else footprintBase
+                .inflate(
+                    max(RegionRenderer.maskPad(region.fontSizePx, region.bbox), (region.fontSizePx * 0.75f).roundToInt()),
+                    max(RegionRenderer.maskPad(region.fontSizePx, region.bbox), (region.fontSizePx * 1.6f).roundToInt()),
+                )
+                .clamp(out.width, out.height)
+        fun allowed(x: Int, y: Int) = PolygonFit.contains(poly, x + 0.5f, y + 0.5f) ||
+            (!ballooned && footprint.contains(x, y))
         val pad = max(8, (region.fontSizePx * 0.4f).roundToInt())
-        val cropRect = shape.union(region.bbox).inflate(pad).clamp(out.width, out.height)
+        val cropRect = shape.union(region.bbox).union(footprint).inflate(pad).clamp(out.width, out.height)
         val crop = RasterCrop.of(out, cropRect)
         val result = eraser.erase(crop, cropRect, region)
         // A plain balloon's flat fill is exact; anything over art (free text, a replaced effect, a halo or ray fill)
         // goes to LaMa when it is installed, on exactly the pixels the eraser decided were text.
         // A sound effect's lettering carries thick outlines the glyph test does not count: its mask grows with it.
         val grow = if (b.kind == RegionKind.SFX) max(LAMA_GROW, (region.fontSizePx * SFX_GROW_OF_GLYPH).roundToInt()) else LAMA_GROW
-        if (inpainter.available && result.method != EraseResult.Method.CONTAINER_FILL && lama(out, crop, cropRect, poly, result, grow)) return
+        if (inpainter.available && result.method != EraseResult.Method.CONTAINER_FILL &&
+            lama(out, crop, cropRect, result, grow) { x, y -> allowed(x, y) }
+        ) return
         if (result.erased) {
-            forEachInside(poly, cropRect) { x, y -> out.set(x, y, result.raster[x - cropRect.left, y - cropRect.top]) }
-        } else {
-            // The flat mask: the balloon's own colour in a balloon or caption, white on art; never outside the shape.
-            val color = when (b.kind) {
-                RegionKind.ENCLOSED, RegionKind.CAPTION -> region.bgColor or 0xFF000000.toInt()
-                else -> 0xFFFFFFFF.toInt()
+            for (y in cropRect.top until cropRect.bottom) for (x in cropRect.left until cropRect.right) {
+                if (allowed(x, y)) out.set(x, y, result.raster[x - cropRect.left, y - cropRect.top])
             }
-            val box = region.bbox.inflate(RegionRenderer.MASK_PAD).clamp(out.width, out.height)
-            forEachInside(poly, box) { x, y -> out.set(x, y, color) }
+        } else {
+            // The flat mask takes the colour the lettering sat on, free text included (as the reader
+            // does): a plain white panel under white caption ink read as a blank strip, because the
+            // Studio letters in an ink chosen against the region's ground, not against white.
+            val pad = if (ballooned) RegionRenderer.maskPad(region.fontSizePx, region.bbox)
+                else max(RegionRenderer.maskPad(region.fontSizePx, region.bbox), (region.fontSizePx * 0.75f).roundToInt())
+            // Erase refused: the mask must cover the whole caption footprint, not only the OCR
+            // box, or the Arabic is lettered over the residue outside it.
+            val box = if (ballooned) region.bbox.inflate(pad).clamp(out.width, out.height) else footprint
+            // region.bgColor is averaged over the text box itself, so it carries the lettering's own tint (a caption
+            // on a pale-yellow panel was masked in a yellow that read as a painted block). The ring just outside the
+            // box is the ground the lettering sat on.
+            val color = ringColor(crop, cropRect, box) ?: (region.bgColor or 0xFF000000.toInt())
+            maskFlat(out, box, color) { x, y -> allowed(x, y) }
+        }
+    }
+
+    /**
+     * Median colour of the ring just outside [box] in [crop], whose top-left corner is [cropRect] on the page: the
+     * ground the lettering sat on. A median resists the outline and the glyph edges a mean would pull in. Null when
+     * the ring is too small or too little of it falls inside the crop to judge.
+     */
+    private fun ringColor(crop: Raster, cropRect: IntRect, box: IntRect): Int? {
+        val local = box.offset(-cropRect.left, -cropRect.top)
+        val band = max(2, min(RING_MAX, local.height / 4))
+        val outer = local.inflate(band)
+        val left = max(0, outer.left); val top = max(0, outer.top)
+        val right = min(crop.width, outer.right); val bottom = min(crop.height, outer.bottom)
+        if (right - left < 2 || bottom - top < 2) return null
+        val r = ArrayList<Int>(); val g = ArrayList<Int>(); val b = ArrayList<Int>()
+        for (y in top until bottom) for (x in left until right) {
+            if (local.contains(x, y)) continue
+            val c = crop[x, y]
+            r += (c shr 16) and 0xFF; g += (c shr 8) and 0xFF; b += c and 0xFF
+        }
+        if (r.size < RING_MIN_SAMPLES) return null
+        return Raster.rgb(median(r), median(g), median(b)) or 0xFF000000.toInt()
+    }
+
+    private fun median(values: MutableList<Int>): Int {
+        values.sort()
+        return values[values.size / 2]
+    }
+
+    /**
+     * [color] over the whole [box]. No feather: fading the edge blends the source glyphs back
+     * through the mask, which is exactly the English residue this fallback exists to remove.
+     */
+    private fun maskFlat(out: Raster, box: IntRect, color: Int, allowed: (Int, Int) -> Boolean) {
+        for (y in box.top until box.bottom) for (x in box.left until box.right) {
+            if (allowed(x, y)) out.set(x, y, color)
         }
     }
 
@@ -90,18 +154,21 @@ class PageCleaner @Inject constructor(private val eraser: TextEraser, private va
      * Fills with LaMa what the eraser changed (or, when it refused, the text box), grown by [growBy] pixels and kept
      * inside the bubble's polygon. False when there was nothing to fill or the model did not run.
      */
-    private fun lama(out: Raster, crop: Raster, cropRect: IntRect, poly: List<com.smnexstudio.panelglass.core.model.Pt>, result: EraseResult, growBy: Int): Boolean {
+    private fun lama(
+        out: Raster, crop: Raster, cropRect: IntRect, result: EraseResult, growBy: Int,
+        allowed: (Int, Int) -> Boolean,
+    ): Boolean {
         val mask = GlyphMask.empty(0, 0, crop.width, crop.height)
         var any = false
         for (y in 0 until crop.height) for (x in 0 until crop.width) {
-            val inside = PolygonFit.contains(poly, cropRect.left + x + 0.5f, cropRect.top + y + 0.5f)
+            val inside = allowed(cropRect.left + x, cropRect.top + y)
             if (inside && (!result.erased || result.raster[x, y] != crop[x, y])) { mask.set(x, y, true); any = true }
         }
         if (!any) return false
         val grown = grow(mask, growBy)
         // Grown pixels stay inside the polygon too.
         for (y in 0 until crop.height) for (x in 0 until crop.width) {
-            if (grown[x, y] && !PolygonFit.contains(poly, cropRect.left + x + 0.5f, cropRect.top + y + 0.5f)) grown.set(x, y, false)
+            if (grown[x, y] && !allowed(cropRect.left + x, cropRect.top + y)) grown.set(x, y, false)
         }
         val work = crop.copy()
         if (!inpainter.inpaint(work, grown)) return false
@@ -162,6 +229,10 @@ class PageCleaner @Inject constructor(private val eraser: TextEraser, private va
         const val LAMA_GROW = 3
         /** A sound effect's mask grows by this share of its glyph size (its outline is about that thick). */
         const val SFX_GROW_OF_GLYPH = 0.2f
+        /** Thickness cap of the ring sampled for the flat mask's colour (page pixels). */
+        const val RING_MAX = 8
+        /** Fewest ring samples that make a colour worth trusting; below it the region's own ground is used. */
+        const val RING_MIN_SAMPLES = 8
     }
 }
 

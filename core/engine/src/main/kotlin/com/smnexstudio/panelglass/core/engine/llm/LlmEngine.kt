@@ -23,7 +23,7 @@ class Turn(val role: String, val text: String, val image: ByteArray? = null, val
 
 /**
  * Base for chat-completion style providers. Owns the contract handling: build prompt, call,
- * strict-parse, and on a malformed reply retry exactly once with the repair prompt.
+ * strict-parse, and on a malformed reply salvage the good items and retry only the rest exactly once.
  */
 abstract class LlmEngine(
     protected val support: HttpEngineSupport,
@@ -38,16 +38,6 @@ abstract class LlmEngine(
     /** One call. [maxOutputTokens] caps the reply ([LlmContract.outputBudget]): the provider bills what it writes. */
     protected abstract suspend fun complete(apiKey: String, system: String, turns: List<Turn>, maxOutputTokens: Int): String
 
-    /**
-     * Whether the retry must stand on its own.
-     *
-     * A server at home may rewrite a multi-turn history — dropping the original input, reversing the order — so a
-     * retry that relies on the conversation cannot work there. Such an engine gets one fresh request that carries
-     * the input with it. The hosted providers keep the conversation: they follow it correctly, and their own tests
-     * depend on it.
-     */
-    protected open val selfContainedRetry: Boolean get() = false
-
     override suspend fun translate(req: TranslateRequest): List<TranslatedItem> {
         if (req.items.isEmpty()) return emptyList()
         val key = keys.get(id) ?: throw EngineException(EngineFailure.MissingKey(id))
@@ -59,31 +49,34 @@ abstract class LlmEngine(
         val budget = LlmContract.outputBudget(req.items.size)
         val first = complete(key, system, turns, budget)
         return try {
-            LlmContract.parse(id, first, req.items)
+            LlmContract.parse(id, first, req.items, req.src, req.tgt, req.glossary)
         } catch (e: EngineException) {
             if (e.failure !is EngineFailure.Malformed) throw e
-            if (selfContainedRetry) {
-                // Keep what the reply got right and ask only for the rest: one fresh request carrying just those
-                // items (no assistant turn), so a partly bad reply costs a small second call, not the page again.
-                val kept = LlmContract.salvage(first, req.items)
-                val missing = req.items.filter { it.i !in kept }
-                // Every item was there, only wrapped in junk the strict parse refuses: no second call at all.
-                if (missing.isEmpty()) return req.items.map { kept.getValue(it.i) }
-                val missingIds = missing.map { it.i }.toSet()
-                val read = req.readImages.keys.filter { it in missingIds }.toSet()
-                val again = listOf(Turn(
-                    "user",
-                    LlmContract.retryUserMessage(LlmContract.userPayload(missing, read), read.isNotEmpty()),
-                    montage, crops.filter { (label, _) -> label.removePrefix("Item ").toIntOrNull() in missingIds },
-                ))
-                val rest = LlmContract.parse(id, complete(key, system, again, LlmContract.outputBudget(missing.size)), missing)
-                    .associateBy { it.i }
-                req.items.map { kept[it.i] ?: rest.getValue(it.i) }
-            } else {
-                turns += Turn("assistant", first)
-                turns += Turn("user", LlmContract.repairPrompt())
-                LlmContract.parse(id, complete(key, system, turns, budget), req.items)
-            }
+            // Every LLM engine gets the same partial salvage: keep the items the reply got right and ask only for
+            // the rest in one fresh, self-contained request. This also works for a home server that rewrites
+            // multi-turn history, and it avoids paying Gemini/OpenRouter to retranslate a whole page because one
+            // bubble was missing, duplicated, garbled, or echoed back untranslated.
+            val kept = LlmContract.salvage(first, req.items, req.src, req.tgt, req.glossary)
+            val missing = req.items.filter { it.i !in kept }
+            // Every item was there, only wrapped in junk the strict parse refuses: no second call at all.
+            if (missing.isEmpty()) return req.items.map { kept.getValue(it.i) }
+            val missingIds = missing.map { it.i }.toSet()
+            val read = req.readImages.keys.filter { it in missingIds }.toSet()
+            val retryMontage = montage?.takeIf { req.sfxMontageIndices.any { it in missingIds } }
+            val again = listOf(Turn(
+                "user",
+                LlmContract.retryUserMessage(LlmContract.userPayload(missing, read), read.isNotEmpty()),
+                retryMontage, crops.filter { (label, _) -> label.removePrefix("Item ").toIntOrNull() in missingIds },
+            ))
+            val rest = LlmContract.parse(
+                id,
+                complete(key, system, again, LlmContract.outputBudget(missing.size)),
+                missing,
+                req.src,
+                req.tgt,
+                req.glossary,
+            ).associateBy { it.i }
+            req.items.map { kept[it.i] ?: rest.getValue(it.i) }
         }
     }
 

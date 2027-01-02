@@ -45,7 +45,10 @@ class RegionBuilder(private val clusterer: RegionClusterer = RegionClusterer()) 
             val built = clusterer.build(members, lang)
             val seed = if (box.kind == BoxKind.TEXT_FREE) null else BoxKind.TEXT_BUBBLE
             // The balloon the text sits in is where the translation may spread out; the text box stays the erase area.
-            val balloon = if (seed == null) null else balloons.firstOrNull { it.bbox.contains(box.bbox.centerX.toInt(), box.bbox.centerY.toInt()) }?.bbox
+            // Free text has no balloon, but the detector box is still its real footprint: the
+            // OCR line union can miss a second line/outline, and cleaning/masking keyed to a
+            // null container clipped exactly those parts back onto the page as residue.
+            val balloon = if (seed == null) box.bbox else balloons.firstOrNull { it.bbox.contains(box.bbox.centerX.toInt(), box.bbox.centerY.toInt()) }?.bbox
                 ?: box.bbox.takeIf { box.kind == BoxKind.BUBBLE }
             out += BuiltRegion(built.copy(container = balloon), seed, boxed = true)
         }

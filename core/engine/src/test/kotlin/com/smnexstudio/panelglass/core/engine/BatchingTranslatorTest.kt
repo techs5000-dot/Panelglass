@@ -77,7 +77,7 @@ class BatchingTranslatorTest {
     /** Answers every item in the prompt with `T:<text>`, whatever the batch shape, so batches may run in any order. */
     private class EchoRunner : LlmRunner {
         val prompts = ArrayList<String>()
-        private val item = Regex("(?m)^(\\d+): (?:\\(SFX\\) )?(.*)$")
+        private val item = Regex("(?m)^(\\d+): (?:\\([A-Z]+\\) )?(.*)$")
         override suspend fun complete(chat: ChatPrompt): String {
             synchronized(prompts) { prompts += chat.system + "\n" + chat.user }
             return item.findAll(chat.user).joinToString("\n") { m -> "${m.groupValues[1]}: T:${m.groupValues[2]}" }
@@ -95,6 +95,16 @@ class BatchingTranslatorTest {
 
     private class BrokenRunner : LlmRunner {
         override suspend fun complete(prompt: ChatPrompt): String = throw IllegalStateException("runtime died")
+    }
+
+    @Test
+    fun cropSizeKeepsElongatedLetteringLegibleWithinThePixelBudget() {
+        // A wide Studio caption keeps twice the letter height of the old 512 px longest-side cap.
+        assertEquals(1024 to 192, CropJpeg.targetSize(1600, 300))
+        assertEquals(192 to 1024, CropJpeg.targetSize(300, 1600))
+        // A square crop stays at the old pixel budget, and a small crop is never upscaled.
+        assertEquals(512 to 512, CropJpeg.targetSize(1200, 1200))
+        assertEquals(320 to 180, CropJpeg.targetSize(320, 180))
     }
 
     @Test
@@ -134,6 +144,72 @@ class BatchingTranslatorTest {
         assertEquals(listOf("T:hei"), b.await())
         assertEquals(2, runner.prompts.size)
         assertTrue(runner.prompts.none { it.contains(notesA) && it.contains(notesB) })
+    }
+
+    @Test
+    fun humanCorrectionIsAnsweredFromMemoryWithoutTheEngine() = runBlocking {
+        val runner = EchoRunner()
+        qwen.runnerFactory = { runner }
+        val cfg = TranslateConfig(
+            Lang.EN, Lang.AR, EngineId.QWEN15_LOCAL,
+            corrections = mapOf("Stay sharp." to "خليك منتبه."),
+        )
+        val out = translator.translate(TranslateJob("A", cfg, listOf(region("Stay sharp."))))
+        assertEquals(listOf("خليك منتبه."), out)
+        assertEquals(0, runner.prompts.size)
+    }
+
+
+    @Test
+    fun structuredArabicLabelIsAnsweredWithoutGemma() = runBlocking {
+        val runner = EchoRunner()
+        qwen.runnerFactory = { runner }
+        // Device shape: the series still says JA, the caption was classified ENCLOSED, and an
+        // exact correction saved from the old bad label would replay it forever. The structured
+        // Latin label itself is the evidence; none of those may send it back to Gemma.
+        val cfg = TranslateConfig(
+            Lang.JA, Lang.AR, EngineId.QWEN15_LOCAL,
+            glossary = mapOf("BOBBI MORSE" to "بوبي مورس", "MOCKINGBIRD" to "موكينغبيرد"),
+            corrections = mapOf("BOBBI MORSE (A.K.A. MOCKINGBIRD)." to "موكينغبيرد"),
+        )
+        val label = TextRegion(
+            bbox = IntRect(0, 0, 200, 40), kind = RegionKind.ENCLOSED,
+            text = "BOBBI MORSE (A.K.A. MOCKINGBIRD).",
+        )
+        val out = translator.translate(TranslateJob("A", cfg, listOf(label)))
+        assertEquals(listOf("بوبي مورس (المعروف باسم موكينغبيرد)."), out)
+        assertEquals(0, runner.prompts.size)
+    }
+
+    /** First answer echoes the English; the quality retry (feedback in the prompt) answers in Arabic. */
+    private class EchoThenArabicRunner : LlmRunner {
+        var calls = 0
+        override suspend fun complete(chat: ChatPrompt): String {
+            calls++
+            return if ("quality check" in chat.system) "0: خليك منتبه." else "0: Stay sharp."
+        }
+    }
+
+    @Test
+    fun qualityGateReasksOnlyTheFlaggedBlock() = runBlocking {
+        val runner = EchoThenArabicRunner()
+        qwen.runnerFactory = { runner }
+        val cfg = TranslateConfig(Lang.EN, Lang.AR, EngineId.QWEN15_LOCAL)
+        val out = translator.translateReading(TranslateJob("A", cfg, listOf(region("Stay sharp."))))
+        assertEquals("خليك منتبه.", out[0]?.text)
+        assertEquals(emptyList<String>(), out[0]?.reviewReasons)
+        assertTrue(runner.calls >= 2) // chunk + the local per-item fallback + the quality retry
+    }
+
+    @Test
+    fun stillFlaggedAfterRetryIsMarkedForReviewNotLetteredAsSource() = runBlocking {
+        val runner = object : LlmRunner {
+            override suspend fun complete(chat: ChatPrompt): String = "0: Stay sharp."
+        }
+        qwen.runnerFactory = { runner }
+        val cfg = TranslateConfig(Lang.EN, Lang.AR, EngineId.QWEN15_LOCAL)
+        val out = translator.translateReading(TranslateJob("A", cfg, listOf(region("Stay sharp."))))
+        assertTrue(out[0]!!.reviewReasons.isNotEmpty())
     }
 
     @Test

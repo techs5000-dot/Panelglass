@@ -166,7 +166,7 @@ Panelglass includes automated heuristics to sanitize machine translations before
 
 - **Stylized Typography:** Ornate calligraphy, distressed lettering, or extremely small background text may be misread by OCR. Gemini avoids this by reading directly from raw image pixels.
 - **Complex Art Backgrounds:** When sound effects cross multicolored gradients or intricate line art, the ray-inpainter may decline the erase operation to avoid smearing the artwork.
-- **Conjoined Balloons:** Balloons linked by narrow necks may be split or merged depending on detector confidence. ML Kit translates each balloon independently, whereas LLM engines see several bubbles together to preserve context (cloud: up to 60 per call; on-device: 4 at a time, in reading order).
+- **Conjoined Balloons:** Balloons linked by narrow necks may be split or merged depending on detector confidence. ML Kit translates each balloon independently, whereas LLM engines see several bubbles together to preserve context (cloud: up to 32 regions / 3,000 source characters per call, so a typical comic page stays one structured call; on-device: 4 at a time, in reading order).
 - **Unsaved Series Scope:** For unsaved websites, notes and glossaries are scoped to `host/first-path-segment`. Save the series as a bookmark in **Sites** to isolate notes.
 
 ---
@@ -186,3 +186,27 @@ To objectively evaluate prompt adjustments, glossary changes, or model upgrades:
    adb exec-out run-as com.smnexstudio.panelglass.debug tar c -C files debug-dump > debug-dump.tar
    ```
 5. **Analyze `regions.txt`:** Inspect each region's kind, box, text, translation and erase method; pipeline timings are logged under the `TranslationPipeline` logcat tag. Delete `files/debug-dump` when done.
+
+
+---
+
+## Page Contract, Quality Gate, and Correction Memory (EN→AR round)
+
+A page is sent as one structured sequence whenever it fits the cloud budget: every block carries an id, semantic
+role (`DIALOGUE`, `CAPTION`, `TITLE`, `SIGN`, `SFX`), reading order, and a soft character budget for its box. Only
+glossary terms mentioned on the page and up to six matched human corrections are included, plus a compact summary of
+the last eight blocks from preceding pages. This keeps token cost tied to the page instead of the whole series memory.
+
+Before lettering, a deterministic quality gate flags empty or echoed text, leftover source-language words, a remembered
+name that is missing or split into separated letters, the same long translation assigned to different blocks, runaway
+length, and boxes outside the page or too small to letter. Text faults are re-asked once, for the flagged blocks only,
+with the fault named; the retry is kept only when it is no worse. Anything still flagged is held for review (reader:
+not drawn as a silent wrong patch; Studio: marked “needs review”) instead of being lettered as if it were correct.
+
+Editing a Studio translation saves it as a per-series human correction. An exact later match is reused locally with no
+engine call; near matches are sent as examples. Short corrected names/terms also join the editable series glossary, so
+a human spelling outranks automatic name memory. Corrections are included in backup/restore and in the translation
+cache identity, so a new correction cannot silently reuse an old rendered page.
+
+Lesson recorded from the reference page: dialogue can be right while captions/titles on artwork fail, so quality is
+judged per role and per block, never by the page looking mostly fine.

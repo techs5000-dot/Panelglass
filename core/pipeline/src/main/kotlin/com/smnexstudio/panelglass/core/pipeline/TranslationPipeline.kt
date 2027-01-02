@@ -7,23 +7,29 @@ import com.smnexstudio.panelglass.core.data.cache.PatchCache
 import com.smnexstudio.panelglass.core.data.repo.GlossaryRepository
 import com.smnexstudio.panelglass.core.engine.BatchingTranslator
 import com.smnexstudio.panelglass.core.engine.EngineRegistry
+import com.smnexstudio.panelglass.core.engine.NameMemory
 import com.smnexstudio.panelglass.core.engine.PromptParts
 import com.smnexstudio.panelglass.core.engine.TranslateJob
+import com.smnexstudio.panelglass.core.engine.TranslationQuality
 import com.smnexstudio.panelglass.core.model.ContextPair
 import com.smnexstudio.panelglass.core.model.EngineException
 import com.smnexstudio.panelglass.core.model.EngineFailure
+import com.smnexstudio.panelglass.core.model.TranslationCacheIdentity
 import com.smnexstudio.panelglass.core.model.EngineId
+import com.smnexstudio.panelglass.core.model.GlossaryEntry
 import com.smnexstudio.panelglass.core.model.ImageSource
 import com.smnexstudio.panelglass.core.model.IntRect
 import com.smnexstudio.panelglass.core.model.Lang
 import com.smnexstudio.panelglass.core.model.PageResult
 import com.smnexstudio.panelglass.core.model.Patch
 import com.smnexstudio.panelglass.core.model.ReadState
+import com.smnexstudio.panelglass.core.model.ReviewItem
 import com.smnexstudio.panelglass.core.model.RegionKind
 import com.smnexstudio.panelglass.core.model.SfxMode
 import com.smnexstudio.panelglass.core.model.SkipReason
 import com.smnexstudio.panelglass.core.model.TextRegion
 import com.smnexstudio.panelglass.core.model.TranslateConfig
+import com.smnexstudio.panelglass.core.ocr.LineJoiner
 import com.smnexstudio.panelglass.core.ocr.TextDetector
 import com.smnexstudio.panelglass.core.ocr.raster.Gray
 import com.smnexstudio.panelglass.core.render.RegionRenderer
@@ -169,7 +175,7 @@ class TranslationPipeline @Inject constructor(
         val native = (source as? ImageSource.Native)?.handle as? Bitmap ?: throw IllegalArgumentException("Unreadable image source")
         val cfg = series.resolve(baseCfg)
         val hash = nativeHash(native)
-        val cacheKey = patchCache.key(hash, cfg.src, cfg.tgt, cfg.engineId, PIPELINE_VERSION, cfg.fontId, SeriesResolver.digest(cfg))
+        val cacheKey = patchCache.key(hash, cfg.src, cfg.tgt, cfg.engineId, PIPELINE_VERSION, cfg.fontId, TranslationCacheIdentity.patchVariant(cfg))
         (if (bypassCache) null else patchCache.get(cacheKey))?.let { hit ->
             hit.patches.forEach(onPatch)
             onStage(Stage.DONE)
@@ -225,7 +231,7 @@ class TranslationPipeline @Inject constructor(
             // ---- translate + render --------------------------------------------------------------
             val patches = ArrayList<Patch>()
             var renderMs = 0L
-            val outcome = translateGroups(regions, crops, cfg, priorContext, started, onStage) { group, translated ->
+            val outcome = translateGroups(regions, crops, cfg, priorContext, started, onStage, pageWidth = width, pageHeight = height) { group, translated, review ->
                 // ---- render + encode: the engine call is spent, so this group is finished even if cancelled --
                 val renderStart = elapsed(started)
                 withContext(NonCancellable) {
@@ -234,6 +240,8 @@ class TranslationPipeline @Inject constructor(
                         val canvas = src
                         for (i in group) {
                             val region = regions[i]
+                            // Held by the quality gate: listed for review, never lettered silently wrong.
+                            if (i in review) continue
                             val text = translated[i]
                             dump?.region(i, region, null, text)
                             if (text == null) {
@@ -273,9 +281,17 @@ class TranslationPipeline @Inject constructor(
                 )
                 val contextPairs = regions.mapIndexedNotNull { idx, region ->
                     val text = translated[idx]
-                    if (!text.isNullOrBlank()) ContextPair(region.text, text) else null
+                    if (!text.isNullOrBlank() && idx !in outcome.review) {
+                        ContextPair(region.text, text, com.smnexstudio.panelglass.core.engine.TranslationQuality.roleOf(region))
+                    } else null
                 }
-                PageResult(imageId, width, height, regions.size, patches.size, false, timingMs = elapsed(started), contextPairs = contextPairs, deferred = deferred)
+                val reviewItems = outcome.review.entries.sortedBy { it.key }.map { (idx, reasons) ->
+                    ReviewItem(idx, reasons, regions[idx].text, translated[idx].orEmpty())
+                }
+                PageResult(
+                    imageId, width, height, regions.size, patches.size, false, timingMs = elapsed(started),
+                    contextPairs = contextPairs, reviewItems = reviewItems, deferred = deferred,
+                )
             }
         } finally {
             dump?.close()
@@ -284,7 +300,10 @@ class TranslationPipeline @Inject constructor(
     }
 
     /** What [translateGroups] did: one translation per region (null = none) and where the time went. */
-    private class GroupsOutcome(val translated: Array<String?>, val translateStart: Long, val translateMs: Long, val groups: Int, val context: List<ContextPair>)
+    private class GroupsOutcome(
+        val translated: Array<String?>, val translateStart: Long, val translateMs: Long, val groups: Int,
+        val context: List<ContextPair>, val review: Map<Int, List<String>> = emptyMap(),
+    )
 
     /**
      * The translate stage both entry points share. An image's regions go to the engine in reading-order groups
@@ -294,19 +313,41 @@ class TranslationPipeline @Inject constructor(
      * resolved by [SeriesResolver.resolve].
      */
     private suspend fun translateGroups(
-        regions: MutableList<TextRegion>, crops: Map<Int, Bitmap>, cfg: TranslateConfig, priorContext: List<ContextPair>,
+        regions: MutableList<TextRegion>, crops: Map<Int, Bitmap>, baseCfg: TranslateConfig, priorContext: List<ContextPair>,
         started: Long, onStage: (Stage) -> Unit, timeoutMs: Long = stageTimeoutMs,
-        onGroup: suspend (group: List<Int>, translated: Array<String?>) -> Unit,
+        pageWidth: Int = 0, pageHeight: Int = 0,
+        onGroup: suspend (group: List<Int>, translated: Array<String?>, review: Map<Int, List<String>>) -> Unit,
     ): GroupsOutcome {
+        // Name memory (English-to-Arabic): names this page introduces in captions/labels are
+        // remembered in the series glossary with one Arabic spelling, and this page already
+        // translates with them. A remembered name is never overwritten; the reader can edit or
+        // delete the glossary rows like any other term.
+        var cfg = if (baseCfg.tgt == Lang.AR && regions.any { r -> r.text.count { it in 'A'..'Z' || it in 'a'..'z' } >= 3 }) {
+            val learned = NameMemory.detect(regions.map { it.text to it.kind }, baseCfg.glossary)
+            if (learned.isEmpty()) baseCfg else {
+                if (baseCfg.seriesKey.isNotEmpty()) {
+                    learned.forEach { name ->
+                        runCatching {
+                            glossary.upsert(GlossaryEntry(seriesKey = baseCfg.seriesKey, source = name.source, target = name.target))
+                        }
+                    }
+                }
+                baseCfg.copy(glossary = baseCfg.glossary + learned.associate { it.source to it.target })
+            }
+        } else baseCfg
         val groups = TranslateGroups.plan(cfg.engineId, regions)
         // The user's own server may be a slow model on a home computer: its "Wait for a reply" setting can only raise the cap.
         val groupTimeoutMs = if (cfg.engineId == EngineId.CUSTOM) maxOf(timeoutMs, cfg.customTimeoutMs) else timeoutMs
         val translated = arrayOfNulls<String>(regions.size)
-        var context = priorContext
+        val review = HashMap<Int, List<String>>()
+        var context = priorContext.takeLast(TranslationQuality.CONTEXT_BLOCKS)
         var translateStart = -1L; var translateMs = 0L
         for (group in groups) {
             val groupCrops = group.withIndex().mapNotNull { (k, idx) -> crops[idx]?.let { k to it } }.toMap()
-            val job = TranslateJob("", cfg, group.map { regions[it] }, groupCrops, context, immediate = true)
+            val job = TranslateJob(
+                "", cfg, group.map { regions[it] }, groupCrops, context, immediate = true,
+                pageWidth = pageWidth, pageHeight = pageHeight,
+            )
             // The stage flips, and the clock starts, only once this image holds a permit and the warm-up is over:
             // an image still queued has spent nothing, so Stop and engine changes may still cancel it.
             var groupStart = 0L
@@ -320,13 +361,33 @@ class TranslationPipeline @Inject constructor(
             translateMs += elapsed(started) - groupStart
             group.forEachIndexed { k, idx ->
                 translated[idx] = out[k]?.text?.takeIf { it.isNotBlank() }
+                out[k]?.reviewReasons?.takeIf { it.isNotEmpty() }?.let { review[idx] = it }
                 // What the engine read replaces the placeholder: continuity context, the dump, and the glyph size.
                 if (regions[idx].unread) regions[idx] = withReading(regions[idx], out[k]?.source, cfg.src)
             }
-            onGroup(group, translated)
-            context = (context + group.mapNotNull { idx -> translated[idx]?.takeIf { it.isNotBlank() }?.let { ContextPair(regions[idx].text, it) } }).takeLast(PromptParts.CONTEXT_LINES)
+            // An engine that reads crops (Gemini) had no source text before the call, so the name
+            // learning above saw only placeholders and learned nothing: learn from what it read now,
+            // for the next groups and pages. A remembered name is never overwritten.
+            if (baseCfg.tgt == Lang.AR && group.any { regions[it].text.count { c -> c in 'A'..'Z' || c in 'a'..'z' } >= 3 }) {
+                val learned = NameMemory.detect(group.map { regions[it].text to regions[it].kind }, cfg.glossary)
+                if (learned.isNotEmpty()) {
+                    if (cfg.seriesKey.isNotEmpty()) {
+                        learned.forEach { name ->
+                            runCatching {
+                                glossary.upsert(GlossaryEntry(seriesKey = cfg.seriesKey, source = name.source, target = name.target))
+                            }
+                        }
+                    }
+                    cfg = cfg.copy(glossary = cfg.glossary + learned.associate { it.source to it.target })
+                }
+            }
+            onGroup(group, translated, review)
+            context = (context + group.mapNotNull { idx ->
+                if (idx in review) null else translated[idx]?.takeIf { it.isNotBlank() }
+                    ?.let { ContextPair(regions[idx].text, it, TranslationQuality.roleOf(regions[idx])) }
+            }).takeLast(TranslationQuality.CONTEXT_BLOCKS)
         }
-        return GroupsOutcome(translated, translateStart, translateMs, groups.size, context)
+        return GroupsOutcome(translated, translateStart, translateMs, groups.size, context, review)
     }
 
     // ---- the Studio: whole pages, no viewport, no rendering, no patch cache ------------------------------------
@@ -349,7 +410,10 @@ class TranslationPipeline @Inject constructor(
     }
 
     /** The Studio's translation of one page's regions (what [detectStudioPage] returned, maybe edited since). */
-    class StudioTranslation(val regions: List<TextRegion>, val translations: List<String?>, val contextPairs: List<ContextPair>)
+    class StudioTranslation(
+        val regions: List<TextRegion>, val translations: List<String?>, val contextPairs: List<ContextPair>,
+        val review: Map<Int, List<String>> = emptyMap(),
+    )
 
     /**
      * Translates a page's regions with [cfg]'s engine: the same grouped calls, watchdog and gates as the reader, crops
@@ -372,10 +436,13 @@ class TranslationPipeline @Inject constructor(
             val started = System.currentTimeMillis()
             // A Studio run is a batch nobody watches page by page: a slow on-device model (the CPU on a small phone) may
             // take minutes for a group, which is still progress. The reader keeps its tight cap.
-            val out = translateGroups(work, crops, series.resolve(cfg), priorContext, started, onStage = {}, timeoutMs = STUDIO_TIMEOUT_MS) { _, _ -> }
+            val out = translateGroups(
+                work, crops, series.resolve(cfg), priorContext, started, onStage = {}, timeoutMs = STUDIO_TIMEOUT_MS,
+                pageWidth = src.width, pageHeight = src.height,
+            ) { _, _, _ -> }
             // Durations only (no text).
             android.util.Log.i(TAG, "studio ${cfg.engineId.name}: translate=${out.translateMs}ms regions=${work.size} groups=${out.groups}")
-            StudioTranslation(work, out.translated.toList(), out.context)
+            StudioTranslation(work, out.translated.toList(), out.context, out.review)
         } finally {
             crops.values.forEach { it.recycle() }
         }
@@ -399,7 +466,7 @@ class TranslationPipeline @Inject constructor(
             if (crop !== bitmap) crop.recycle()
         }
         val lines = found.flatMap { it.lines }.map { it.copy(bbox = it.bbox.offset(r.left, r.top)) }
-        val text = found.joinToString(if (cfg.src.isCjk) "" else " ") { it.text }.trim()
+        val text = LineJoiner.join(found.map { it.text }, cfg.src.isCjk && cfg.src != Lang.KO)
         TextRegion(
             bbox = r, kind = kind, text = text, lines = lines, container = r,
             vertical = found.any { it.vertical },
@@ -466,7 +533,7 @@ class TranslationPipeline @Inject constructor(
         }
 
         /** Bump whenever rendering changes so stale patches are not served from the disk cache. */
-        const val PIPELINE_VERSION = 15
+        const val PIPELINE_VERSION = 26
         const val MIN_EDGE = 96
         private const val TAG = "TranslationPipeline"
         const val STAGE_TIMEOUT_MS = 50_000L

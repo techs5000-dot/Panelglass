@@ -1,5 +1,6 @@
 package com.smnexstudio.panelglass.feature.studio.importer
 
+import be.stef.rar.RarArchive
 import com.smnexstudio.panelglass.core.model.ComicInfo
 import com.smnexstudio.panelglass.feature.studio.StorageSpace
 import org.apache.commons.compress.MemoryLimitException
@@ -11,8 +12,10 @@ import org.apache.commons.compress.archivers.zip.ZipArchiveEntry
 import org.apache.commons.compress.archivers.zip.ZipFile
 import java.io.File
 import java.io.FilterInputStream
+import java.io.FilterOutputStream
 import java.io.IOException
 import java.io.InputStream
+import java.io.OutputStream
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.channels.SeekableByteChannel
@@ -21,20 +24,25 @@ import java.nio.charset.Charset
 import java.nio.charset.CodingErrorAction
 
 /**
- * Reads a comic archive: zip (`.cbz`, `.zip`) or 7z (`.cb7`, `.7z`), told apart by their first bytes, never by the
- * file name. Both are read through their index (the zip central directory, the 7z header), so entries whose sizes
- * follow their data, Zip64, Deflate64 and names in another encoding than UTF-8 all open. A RAR archive is recognised
- * and refused ([ImportRefused.Reason.RAR]).
+ * Reads a comic archive: zip (`.cbz`, `.zip`), 7z (`.cb7`, `.7z`) or RAR4/RAR5 (`.cbr`, `.rar`), told apart by their
+ * first bytes, never by the file name. All are read through their index (the zip central directory, the 7z header,
+ * the RAR headers), so entries whose sizes follow their data, Zip64, Deflate64 and names in another encoding than
+ * UTF-8 all open. RAR is read only, never written: a translated comic still exports as CBZ. A multi-volume RAR set
+ * is refused as unsupported (only the picked file is available), and an encrypted RAR is refused as encrypted; no
+ * password is asked for.
  *
  * Entries go to the caller in archive order (it sorts them); `ComicInfo.xml` is parsed; `__MACOSX/`, hidden files and
  * known non-page files are left out silently; every other entry is offered as a page, so the caller decides from its
  * bytes whether it is an image (pages named `001`, `.jfif`, …). An archive inside the archive (`.cbz`, `.zip`, `.cb7`,
- * `.7z`) is read once more, one level deep, its pages named under the inner archive's name so that each becomes its
- * own chapter folder (`FolderChapters`). Deeper ones are skipped.
+ * `.7z`, `.cbr`, `.rar`) is read once more, one level deep, its pages named under the inner archive's name so that
+ * each becomes its own chapter folder (`FolderChapters`). Deeper ones are skipped.
  *
  * Entry names are only ever used to order and label pages, never as paths. Every byte unpacked counts against the
  * caps, so a zip bomb stops at the cap instead of filling the disk or spinning on the CPU; entries left out are never
  * unpacked at all. An inner archive is unpacked into [scratch] within what is left of the total cap, and deleted after.
+ * The RAR reader pushes an entry's bytes out instead of handing over a stream, so a RAR entry is unpacked into
+ * [scratch] under the same caps first and offered from there; the partial file is deleted when unpacking fails, so a
+ * corrupt or checksum-failing entry is never offered half-read.
  */
 class ArchiveReader(private val limits: ImportLimits, private val scratch: File) {
 
@@ -70,7 +78,7 @@ class ArchiveReader(private val limits: ImportLimits, private val scratch: File)
         fun archive(channel: SeekableByteChannel, prefix: String, depth: Int) {
             when (formatOf(channel)) {
                 Format.SEVEN_Z -> sevenZ(channel, prefix, depth)
-                Format.RAR -> throw ImportRefused(ImportRefused.Reason.RAR)
+                Format.RAR -> rar(channel, prefix, depth)
                 // Unknown first bytes may still be a zip with data in front of it (a self-extractor): its index is at the end.
                 Format.ZIP, Format.UNKNOWN -> zip(channel, prefix, depth)
             }
@@ -161,6 +169,131 @@ class ArchiveReader(private val limits: ImportLimits, private val scratch: File)
             }
         }
 
+        private fun rar(channel: SeekableByteChannel, prefix: String, depth: Int) {
+            val archive = try {
+                RarArchive.open(channel, null)
+            } catch (e: IOException) {
+                throw ImportRefused(rarOpenReason(e))
+            } catch (e: RuntimeException) {
+                // A crafted header can trip the parser with more than an IOException; it is still just a bad archive.
+                throw ImportRefused(ImportRefused.Reason.NOT_AN_ARCHIVE)
+            }
+            // Encrypted headers hide even the entry names; there is no password prompt in the import.
+            if (archive.areHeadersLocked()) throw ImportRefused(ImportRefused.Reason.ENCRYPTED_ARCHIVE)
+            // The RAR5 decoder window is capped before it allocates; an entry needing more is refused, not OOM-killed.
+            archive.setMaxDictionarySize(MAX_RAR_DICTIONARY_BYTES)
+            val list = archive.entries
+            if (entries + list.size > limits.maxEntries) throw ImportRefused(ImportRefused.Reason.TOO_MANY_ENTRIES)
+            // A solid entry decodes its predecessors internally, including ones left out here, so their declared
+            // sizes have to fit the total cap before anything is unpacked; otherwise a left-out bomb still burns CPU.
+            if (list.any { it.isSolid }) {
+                var declared = 0L
+                for (e in list) {
+                    if (e.isDirectory) continue
+                    val size = e.unpackedSize.coerceAtLeast(0)
+                    if (size > limits.maxTotalBytes - declared) throw ImportRefused(ImportRefused.Reason.TOO_LARGE)
+                    declared += size
+                }
+            }
+            // Archive order, never sorted first: solid entries reuse the decoder state of the ones before them.
+            for (e in list) {
+                countEntry()
+                val name = e.name.replace('\\', '/')
+                val kind = kindOf(name, e.isDirectory)
+                if (kind == Kind.IGNORED) continue
+                if (archive.requiresPassword(e)) throw ImportRefused(ImportRefused.Reason.ENCRYPTED_ARCHIVE)
+                when (kind) {
+                    Kind.IGNORED -> Unit
+                    Kind.COMIC_INFO -> {
+                        // Oversized metadata is ignored without unpacking it, as an oversized zip ComicInfo is.
+                        if (e.unpackedSize in 0..ComicInfo.MAX_BYTES.toLong()) {
+                            val tmp = extractRar(archive, e, limits.maxFileBytes, countTotal = true)
+                            try {
+                                val parsed = tmp.inputStream().use { readComicInfo(it) }
+                                if (parsed != null) {
+                                    if (info == null) info = parsed
+                                    onComicInfo(pageName(prefix, name).substringBeforeLast('/', ""), parsed)
+                                }
+                            } finally {
+                                tmp.delete()
+                            }
+                        }
+                    }
+                    Kind.ARCHIVE -> if (depth > 0) {
+                        onSkip(prefix + name, SkipReason.NESTED_ARCHIVE)
+                    } else {
+                        // Within what is left of the total cap; its own entries count again as they are read.
+                        val tmp = extractRar(archive, e, limits.maxTotalBytes - total.n, countTotal = false)
+                        try {
+                            nestedRead(name, tmp)
+                        } finally {
+                            tmp.delete()
+                        }
+                    }
+                    Kind.PAGE -> {
+                        if (e.unpackedSize > limits.maxFileBytes) throw ImportRefused(ImportRefused.Reason.TOO_LARGE)
+                        if (++pages > limits.maxPages) throw ImportRefused(ImportRefused.Reason.TOO_MANY_PAGES)
+                        val tmp = extractRar(archive, e, limits.maxFileBytes, countTotal = true)
+                        try {
+                            tmp.inputStream().use { onImage(pageName(prefix, name), it) }
+                        } finally {
+                            tmp.delete()
+                        }
+                    }
+                }
+            }
+        }
+
+        /**
+         * One RAR entry unpacked into [scratch] under the per-entry cap (and the total cap when [countTotal]), for
+         * the caller to offer and delete. The reader verifies the entry as it streams, so a failure deletes the
+         * partial file and refuses the import instead of offering half a page.
+         */
+        private fun extractRar(archive: RarArchive, e: RarArchive.Entry, max: Long, countTotal: Boolean): File {
+            scratch.mkdirs()
+            val tmp = File.createTempFile("rar-entry", ".bin", scratch)
+            try {
+                tmp.outputStream().buffered().use { out ->
+                    archive.extract(e, CappedOutput(out, max, if (countTotal) total else null))
+                }
+            } catch (x: ImportRefused) {
+                tmp.delete()
+                throw x
+            } catch (x: IOException) {
+                tmp.delete()
+                if (StorageSpace.isFull(x)) throw x
+                throw ImportRefused(rarExtractReason(x))
+            } catch (x: RuntimeException) {
+                tmp.delete()
+                throw ImportRefused(rarExtractReason(x))
+            }
+            return tmp
+        }
+
+        /** Why opening a RAR archive failed, from the reader's message; anything unrecognised is a damaged archive. */
+        private fun rarOpenReason(e: Exception): ImportRefused.Reason {
+            val m = e.message.orEmpty()
+            return when {
+                m.contains("Multi-volume", ignoreCase = true) -> ImportRefused.Reason.UNSUPPORTED_COMPRESSION
+                m.contains("password", ignoreCase = true) || m.contains("encrypt", ignoreCase = true) ->
+                    ImportRefused.Reason.ENCRYPTED_ARCHIVE
+                m.contains("Unsupported", ignoreCase = true) -> ImportRefused.Reason.UNSUPPORTED_COMPRESSION
+                else -> ImportRefused.Reason.NOT_AN_ARCHIVE
+            }
+        }
+
+        /** Why unpacking one RAR entry failed; a corrupt entry makes the archive unreadable, not half-imported. */
+        private fun rarExtractReason(e: Exception): ImportRefused.Reason {
+            val m = e.message.orEmpty()
+            return when {
+                m.contains("password", ignoreCase = true) || m.contains("encrypt", ignoreCase = true) ->
+                    ImportRefused.Reason.ENCRYPTED_ARCHIVE
+                m.contains("Unsupported", ignoreCase = true) || m.contains("Multi-volume", ignoreCase = true) ||
+                    m.contains("window", ignoreCase = true) -> ImportRefused.Reason.UNSUPPORTED_COMPRESSION
+                else -> ImportRefused.Reason.UNREADABLE
+            }
+        }
+
         private fun countEntry() {
             if (++entries > limits.maxEntries) throw ImportRefused(ImportRefused.Reason.TOO_MANY_ENTRIES)
         }
@@ -174,7 +307,6 @@ class ArchiveReader(private val limits: ImportLimits, private val scratch: File)
                     if (info == null) info = parsed
                     onComicInfo(pageName(prefix, name).substringBeforeLast('/', ""), parsed)
                 }
-                Kind.RAR -> onSkip(prefix + name, SkipReason.UNSUPPORTED_FORMAT)
                 Kind.ARCHIVE -> if (depth > 0) onSkip(prefix + name, SkipReason.NESTED_ARCHIVE) else nested(name, open)
                 Kind.PAGE -> {
                     if (size > limits.maxFileBytes) throw ImportRefused(ImportRefused.Reason.TOO_LARGE)
@@ -195,23 +327,27 @@ class ArchiveReader(private val limits: ImportLimits, private val scratch: File)
             try {
                 val copied = open().use { PageStager.copyCapped(it, tmp, left) }
                 if (copied < 0) throw ImportRefused(ImportRefused.Reason.TOO_LARGE)
-                RandomAccessFile(tmp, "r").use { raf ->
-                    try {
-                        archive(raf.channel, name.substringBeforeLast('.') + "/", depth = 1)
-                    } catch (e: ImportRefused) {
-                        // A bad inner archive is one skipped chapter, not a failed import; the caps still stop everything.
-                        val reason = when (e.reason) {
-                            ImportRefused.Reason.TOO_LARGE, ImportRefused.Reason.TOO_MANY_ENTRIES,
-                            ImportRefused.Reason.TOO_MANY_PAGES, ImportRefused.Reason.NO_SPACE -> throw e
-                            ImportRefused.Reason.RAR -> SkipReason.UNSUPPORTED_FORMAT
-                            ImportRefused.Reason.UNSUPPORTED_COMPRESSION -> SkipReason.UNSUPPORTED_COMPRESSION
-                            else -> SkipReason.UNREADABLE
-                        }
-                        onSkip(name, reason)
-                    }
-                }
+                nestedRead(name, tmp)
             } finally {
                 tmp.delete()
+            }
+        }
+
+        /** An inner archive already unpacked into [tmp], read under its name; the caller deletes [tmp]. */
+        private fun nestedRead(name: String, tmp: File) {
+            RandomAccessFile(tmp, "r").use { raf ->
+                try {
+                    archive(raf.channel, name.substringBeforeLast('.') + "/", depth = 1)
+                } catch (e: ImportRefused) {
+                    // A bad inner archive is one skipped chapter, not a failed import; the caps still stop everything.
+                    val reason = when (e.reason) {
+                        ImportRefused.Reason.TOO_LARGE, ImportRefused.Reason.TOO_MANY_ENTRIES,
+                        ImportRefused.Reason.TOO_MANY_PAGES, ImportRefused.Reason.NO_SPACE -> throw e
+                        ImportRefused.Reason.UNSUPPORTED_COMPRESSION -> SkipReason.UNSUPPORTED_COMPRESSION
+                        else -> SkipReason.UNREADABLE
+                    }
+                    onSkip(name, reason)
+                }
             }
         }
 
@@ -222,7 +358,7 @@ class ArchiveReader(private val limits: ImportLimits, private val scratch: File)
         }
     }
 
-    private enum class Kind { IGNORED, COMIC_INFO, ARCHIVE, RAR, PAGE }
+    private enum class Kind { IGNORED, COMIC_INFO, ARCHIVE, PAGE }
 
     /** Counts bytes against the archive's total cap. */
     private class Counter(val max: Long) {
@@ -266,12 +402,36 @@ class ArchiveReader(private val limits: ImportLimits, private val scratch: File)
         }
     }
 
+    /** One RAR entry being unpacked; more than the per-entry cap refuses the archive, and every byte may count toward the total. */
+    private class CappedOutput(output: OutputStream, private val max: Long, private val total: Counter?) :
+        FilterOutputStream(output) {
+        private var n = 0L
+
+        override fun write(b: Int) {
+            count(1)
+            super.write(b)
+        }
+
+        override fun write(b: ByteArray, off: Int, len: Int) {
+            count(len)
+            super.write(b, off, len)
+        }
+
+        private fun count(k: Int) {
+            n += k
+            if (n > max) throw ImportRefused(ImportRefused.Reason.TOO_LARGE)
+            total?.add(k)
+        }
+    }
+
     companion object {
         /** 7z decoders allocate their dictionary (LZMA "ultra" presets: 64 MB and more); an archive needing more is refused. */
         const val MAX_7Z_MEMORY_KIB = 192 * 1024
 
-        private val ARCHIVE_EXT = setOf("cbz", "zip", "cb7", "7z")
-        private val RAR_EXT = setOf("cbr", "rar")
+        /** The RAR5 decoder window cap: comic pages need far less, and a crafted dictionary must not allocate gigabytes. */
+        const val MAX_RAR_DICTIONARY_BYTES = 128L * 1024 * 1024
+
+        private val ARCHIVE_EXT = setOf("cbz", "zip", "cb7", "7z", "cbr", "rar")
 
         /**
          * Files archivers, scanners and readers put beside the pages: never offered as pages, never listed as skipped.
@@ -319,7 +479,6 @@ class ArchiveReader(private val limits: ImportLimits, private val scratch: File)
                 directory || leaf.isEmpty() || skipped(name) -> Kind.IGNORED
                 leaf.equals("ComicInfo.xml", ignoreCase = true) -> Kind.COMIC_INFO
                 ext in ARCHIVE_EXT -> Kind.ARCHIVE
-                ext in RAR_EXT -> Kind.RAR
                 ext in NOT_PAGES || leaf.equals("Thumbs.db", ignoreCase = true) -> Kind.IGNORED
                 else -> Kind.PAGE
             }

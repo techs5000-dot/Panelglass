@@ -6,6 +6,7 @@ import com.smnexstudio.panelglass.core.model.HistoryEntry
 import com.smnexstudio.panelglass.core.model.SeriesNotes
 import com.smnexstudio.panelglass.core.model.SfxCacheEntry
 import com.smnexstudio.panelglass.core.model.Site
+import com.smnexstudio.panelglass.core.model.TranslationCorrection
 import com.smnexstudio.panelglass.core.model.TranslationNotes
 import kotlinx.coroutines.flow.Flow
 import javax.inject.Inject
@@ -54,6 +55,15 @@ class GlossaryRepository @Inject constructor(private val db: PanelglassDb) {
     suspend fun entries(seriesKey: String): List<GlossaryEntry> = db.glossary().forSeries(seriesKey).map { it.capped() }
     suspend fun upsert(entry: GlossaryEntry) = db.glossary().upsert(entry.capped())
     suspend fun delete(entry: GlossaryEntry) = db.glossary().delete(entry)
+
+    /** The reader's corrected pairs for [seriesKey], newest first, capped like glossary terms. */
+    suspend fun corrections(seriesKey: String): Map<String, String> =
+        db.corrections().forSeries(seriesKey).map { it.capped() }
+            .filter { it.source.isNotBlank() && it.target.isNotBlank() }
+            .associate { it.source to it.target }
+
+    suspend fun rememberCorrection(entry: TranslationCorrection) =
+        db.corrections().upsert(entry.capped().copy(updatedAt = System.currentTimeMillis()))
 
     fun observeNotes(seriesKey: String): Flow<String?> = db.seriesNotes().observe(seriesKey)
     suspend fun notes(seriesKey: String): String = db.seriesNotes().get(seriesKey).orEmpty()

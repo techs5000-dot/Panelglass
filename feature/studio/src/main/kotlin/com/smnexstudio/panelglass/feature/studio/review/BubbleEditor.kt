@@ -259,6 +259,10 @@ internal fun BubbleTab(
     }
     val scroll = rememberScrollState()
     Column(Modifier.fillMaxSize().verticalScrollbar(scroll).verticalScroll(scroll).padding(horizontal = 12.dp)) {
+        if (bubble.needsReview) Text(
+            stringResource(UiR.string.studio_needs_review) + if (bubble.reviewReason.isNotBlank()) " · " + bubble.reviewReason else "",
+            fontFamily = Jakarta, fontWeight = FontWeight.W700, fontSize = 12.sp, color = Tokens.InkSoft, modifier = Modifier.padding(bottom = 4.dp),
+        )
         if (bubble.ignored) Text(
             stringResource(UiR.string.studio_dismissed),
             fontFamily = Jakarta, fontWeight = FontWeight.W700, fontSize = 12.sp, color = Tokens.InkSoft, modifier = Modifier.padding(bottom = 4.dp),
@@ -350,6 +354,7 @@ internal fun ProofreadTab(all: List<Bubble>, texts: (Bubble) -> BubbleTexts, sel
                             color = if (b.ignored || t.translation.isBlank()) Tokens.InkFaint else Tokens.Ink,
                             maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
                         )
+                        if (b.needsReview) Tag(stringResource(UiR.string.studio_needs_review))
                         if (b.kind == RegionKind.SFX) Tag(stringResource(UiR.string.studio_sfx_tag))
                         if (b.ignored) Tag(stringResource(UiR.string.studio_dismissed))
                     }
